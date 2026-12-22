@@ -24,6 +24,14 @@
       "kind": "addon",
       "author": "propst-design",
       "description": "Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units."
+    },
+    {
+      "id": "gore_mod",
+      "repo": "propst-design/gtmf-gore-mod",
+      "name": "Grounded Blood & Heavy HE Gore Overhaul",
+      "kind": "addon",
+      "author": "propst-design",
+      "description": "6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe."
     }
   ]
 }

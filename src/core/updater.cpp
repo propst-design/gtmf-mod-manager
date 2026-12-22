@@ -474,6 +474,14 @@ std::vector<CatalogModEntry> fetch_mod_catalog(const std::string& manager_repo) 
             "propst-design",
             "Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units.",
         },
+        {
+            "gore_mod",
+            "propst-design/gtmf-gore-mod",
+            "Grounded Blood & Heavy HE Gore Overhaul",
+            "addon",
+            "propst-design",
+            "6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe.",
+        },
     };
 
     std::string url = "https://raw.githubusercontent.com/" + manager_repo + "/main/catalog.json";

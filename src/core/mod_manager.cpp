@@ -853,6 +853,7 @@ ModRecord ModManager::adopt_detected_mod(const DetectedMod& detected) {
         if (rec.id == "gtmf_coop") rec.source_repo = "propst-design/gtmf-coop";
         else if (rec.id == "gtmf_trench_dig") rec.source_repo = "propst-design/gtmf-trench-dig";
         else if (rec.id == "tiger2") rec.source_repo = "propst-design/gtmf-tiger2";
+        else if (rec.id == "gore_mod") rec.source_repo = "propst-design/gtmf-gore-mod";
         mods_.push_back(rec);
         save_state();
         return rec;

@@ -2,7 +2,9 @@
 
 A fast, zero-dependency, native Windows mod manager for **Graviteam Tactics: Mius-Front** *(and **Tank Warfare: Tunisia 1943**)*.
 
-Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Just drag & drop mods, toggle them **ON / OFF**, and play.
+Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just drag & drop mods (or install in 1 click from GitHub), toggle them **ON / OFF**, and play.
+
+![Graviteam Tactics Mod Manager](docs/screenshot.png)
 
 ---
 
@@ -20,7 +22,7 @@ Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Jus
 ## What It Supports
 
 - **1-Click GitHub Mod Installer & Updater (`Get Mods`)**
-  - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
+  - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2`, `gtmf-gore-mod` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
   - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
 - **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
   - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip`, or unpacked addon folders.
