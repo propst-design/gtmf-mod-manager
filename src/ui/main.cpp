@@ -879,6 +879,14 @@ struct AppHost {
                        : "Auto-Merge disabled (standard top-priority override active).",
                     "ok"
                 );
+            } else if (cmd == "force_stop_game") {
+                int killed = gtmf::proc::terminate_game_processes();
+                last_running = gtmf::proc::get_running_game_processes();
+                if (killed > 0) {
+                    push_state("Force-stopped " + std::to_string(killed) + " game process(es). Ready to manage mods.", "ok");
+                } else {
+                    push_state("No running game processes found.", "info");
+                }
             } else if (cmd == "launch_game") {
                 // Prefer Steam URI so Steam Overlay & Cloud Saves work; fallback to starter_x64.exe
                 std::wstring uri = L"steam://rungameid/" + utf8_to_wide(steam_app_id);

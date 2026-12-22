@@ -53,4 +53,35 @@ bool is_game_running() {
     return !get_running_game_processes().empty();
 }
 
+int terminate_game_processes() {
+    static const std::set<std::wstring> kTargets = {
+        L"starter_x64.exe",
+        L"gtmf_coop_bridge.exe",
+    };
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+
+    int killed = 0;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            std::wstring exe(pe.szExeFile);
+            if (kTargets.count(to_lower_w(exe))) {
+                HANDLE hp = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+                if (hp) {
+                    if (TerminateProcess(hp, 1)) {
+                        WaitForSingleObject(hp, 1500);
+                        ++killed;
+                    }
+                    CloseHandle(hp);
+                }
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return killed;
+}
+
 } // namespace gtmf::proc

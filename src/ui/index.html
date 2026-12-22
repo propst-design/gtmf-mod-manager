@@ -373,6 +373,7 @@
         <span class="status-dot"></span>
         <span id="gameStatusText">READY</span>
       </div>
+      <button class="btn danger sm" id="btnForceStop" style="display:none" title="Force-terminate hung starter_x64.exe / bridge process">Force Stop</button>
       <button class="btn primary" id="btnLaunch" title="Launch via Steam (or starter_x64.exe)">&#9654; PLAY</button>
     </div>
   </header>
@@ -662,12 +663,15 @@ function render() {
 
   const pill = document.getElementById("gameStatusPill");
   const stxt = document.getElementById("gameStatusText");
+  const fstop = document.getElementById("btnForceStop");
   if (locked) {
     pill.classList.add("locked");
     stxt.textContent = "GAME RUNNING (" + state.running_processes[0] + ")";
+    fstop.style.display = "inline-flex";
   } else {
     pill.classList.remove("locked");
     stxt.textContent = "READY";
+    fstop.style.display = "none";
   }
 
   document.getElementById("btnLaunch").disabled = locked || !state.game_dir;
@@ -938,6 +942,16 @@ document.getElementById("modList").addEventListener("click", (e) => {
 // Toolbar & Header bindings
 document.getElementById("btnPickGame").onclick = () => post({ cmd: "pick_game_dir" });
 document.getElementById("btnLaunch").onclick = () => post({ cmd: "launch_game" });
+document.getElementById("btnForceStop").onclick = () => {
+  const procs = (state.running_processes || []).join(", ") || "starter_x64.exe";
+  openModal({
+    title: "Force Stop Game",
+    body: `Terminate running ${procs} immediately? Any unsaved in-game progress will be lost. Use this if the game is hung in the background.`,
+    confirmText: "Force Stop",
+    danger: true,
+    onConfirm: () => post({ cmd: "force_stop_game" }),
+  });
+};
 document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
 document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });
 document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
