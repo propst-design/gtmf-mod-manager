@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Graviteam Tactics — Mod Manager</title>
+<style>
+  :root {
+    --bg: #131619;
+    --header: #0f1215;
+    --surface: #1b2025;
+    --surface-hover: #21272d;
+    --border: #2a323a;
+    --text: #e7ecf1;
+    --muted: #8a96a3;
+    --dim: #5e6975;
+
+    --on-bg: #1c3a28;
+    --on-fg: #7de29e;
+    --on-border: #36734c;
+    --on-hover: #244b34;
+
+    --off-bg: #23282e;
+    --off-fg: #95a0ac;
+    --off-border: #38414b;
+    --off-hover: #2d343c;
+
+    --primary-bg: #3b6945;
+    --primary-hover: #497e55;
+    --primary-border: #558f61;
+
+    --btn-bg: #20262d;
+    --btn-hover: #2a323b;
+    --btn-border: #343e49;
+
+    --warn-bg: #2c2416;
+    --warn-border: #6d5424;
+    --warn-fg: #f3c86f;
+
+    --danger-bg: #351d1f;
+    --danger-hover: #4a2629;
+    --danger-border: #72363a;
+    --danger-fg: #ff9494;
+  }
+
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13px; overflow: hidden;
+  }
+
+  .app {
+    display: flex; flex-direction: column; height: 100vh; position: relative;
+  }
+
+  /* Header */
+  .header {
+    background: var(--header);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.6px; color: var(--text);
+  }
+  .brand-sub {
+    margin-top: 3px; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted);
+  }
+  .game-path-btn {
+    background: transparent; border: none; padding: 0; color: var(--muted);
+    font: inherit; cursor: pointer; text-align: left;
+    max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    transition: color 0.12s;
+  }
+  .game-path-btn:hover { color: var(--text); text-decoration: underline; }
+
+  .header-right {
+    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  }
+
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 11px; border-radius: 4px; font-size: 11.5px; font-weight: 700;
+    letter-spacing: 0.4px;
+    background: var(--on-bg); color: var(--on-fg); border: 1px solid var(--on-border);
+  }
+  .status-pill.locked {
+    background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border);
+  }
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 4px;
+    background: var(--btn-bg); color: var(--text);
+    border: 1px solid var(--btn-border);
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--btn-hover); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary {
+    background: var(--primary-bg); border-color: var(--primary-border); color: #f4f9f5;
+    padding: 6px 15px; font-weight: 700; letter-spacing: 0.3px;
+  }
+  .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn.warn {
+    background: #473719; border-color: var(--warn-border); color: #ffe3a3;
+  }
+  .btn.warn:hover:not(:disabled) { background: #5a4620; }
+  .btn.danger {
+    background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg);
+  }
+  .btn.danger:hover:not(:disabled) { background: var(--danger-hover); }
+  .btn.sm { padding: 4px 9px; font-size: 11.5px; }
+  .btn.icon { padding: 4px 8px; font-size: 11px; min-width: 28px; justify-content: center; }
+
+  /* Toolbar */
+  .toolbar {
+    padding: 12px 20px 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    flex-shrink: 0; flex-wrap: wrap;
+  }
+  .toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  select.preset-select {
+    background: var(--btn-bg); color: var(--text);
+    border: 1px solid var(--btn-border); border-radius: 4px;
+    padding: 5px 10px; font-family: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer; outline: none;
+  }
+  select.preset-select:hover { background: var(--btn-hover); }
+
+  /* Unmanaged Banner */
+  .banner {
+    margin: 0 20px 10px;
+    padding: 10px 14px;
+    background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 5px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    flex-shrink: 0;
+  }
+  .banner.hidden { display: none; }
+  .banner-text { color: var(--warn-fg); font-size: 12px; font-weight: 600; line-height: 1.4; }
+
+  /* List Header */
+  .list-header {
+    padding: 2px 22px 6px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: var(--dim);
+    flex-shrink: 0;
+  }
+  .list-header-right { color: var(--muted); font-weight: 500; letter-spacing: 0; }
+
+  /* Scrollable List */
+  .mod-list {
+    flex: 1; overflow-y: auto; padding: 0 20px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mod-list::-webkit-scrollbar { width: 8px; }
+  .mod-list::-webkit-scrollbar-track { background: var(--bg); }
+  .mod-list::-webkit-scrollbar-thumb { background: #2c353f; border-radius: 4px; }
+  .mod-list::-webkit-scrollbar-thumb:hover { background: #3b4653; }
+
+  /* Mod Card */
+  .mod-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 11px 14px;
+    display: flex; align-items: center; gap: 14px;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .mod-card:hover { background: var(--surface-hover); }
+  .mod-card.enabled { border-color: var(--on-border); }
+  .mod-card.warning { border-color: var(--warn-border); }
+
+  .toggle-pill {
+    width: 60px; height: 34px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 800; letter-spacing: 0.8px;
+    cursor: pointer; flex-shrink: 0;
+    background: var(--off-bg); color: var(--off-fg); border: 1px solid var(--off-border);
+    transition: all 0.12s;
+  }
+  .toggle-pill:hover:not(:disabled) { background: var(--off-hover); }
+  .toggle-pill.on {
+    background: var(--on-bg); color: var(--on-fg); border-color: var(--on-border);
+  }
+  .toggle-pill.on:hover:not(:disabled) { background: var(--on-hover); }
+  .toggle-pill:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .mod-info { flex: 1; min-width: 0; }
+  .mod-title-row {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  }
+  .mod-name {
+    font-size: 13.5px; font-weight: 700; color: var(--text);
+  }
+  .mod-card:not(.enabled) .mod-name { color: #b2bcc7; }
+
+  .badge {
+    display: inline-flex; align-items: center;
+    padding: 2px 6px; border-radius: 3px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
+  }
+  .badge.addon  { background: #1a2c3d; color: #7cbdf6; }
+  .badge.dll    { background: #332716; color: #ebb963; }
+  .badge.hybrid { background: #292038; color: #c49ff5; }
+  .badge.rank   { background: #1c262e; color: #8cb5d6; font-family: Consolas, monospace; }
+  .badge.warn   { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid #59441e; cursor: help; }
+  .badge.conflict-win  { background: #1c2d2a; color: #7cd4c0; border: 1px solid #2b4e47; cursor: help; }
+  .badge.conflict-lose { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid #59441e; cursor: help; }
+
+  .mod-meta {
+    margin-top: 4px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11.5px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .mod-actions {
+    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+  }
+
+  /* Empty State */
+  .empty-state {
+    background: var(--surface); border: 1px dashed var(--border); border-radius: 6px;
+    padding: 46px 24px; text-align: center;
+  }
+  .empty-state h2 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .empty-state p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+
+  /* Footer */
+  .footer {
+    background: var(--header);
+    border-top: 1px solid var(--border);
+    padding: 9px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    font-size: 12px; flex-shrink: 0;
+  }
+  .footer-msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .footer-msg.ok { color: var(--on-fg); }
+  .footer-msg.warn { color: var(--warn-fg); }
+  .footer-msg.error { color: var(--danger-fg); }
+  .footer-right {
+    font-family: Consolas, monospace; font-size: 11.5px; color: var(--dim);
+    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  }
+
+  /* Drag-and-Drop Overlay */
+  .drop-overlay {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(15, 22, 18, 0.88);
+    display: none; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  .drop-overlay.active { display: flex; }
+  .drop-box {
+    border: 2px dashed var(--on-fg); border-radius: 10px;
+    padding: 42px 64px; text-align: center;
+    background: rgba(28, 58, 40, 0.35);
+  }
+  .drop-box h2 { margin: 0 0 6px; color: var(--on-fg); font-size: 18px; }
+  .drop-box p { margin: 0; color: var(--text); font-size: 13px; }
+
+  /* Clean Modal Dialog */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(8, 10, 12, 0.72);
+    display: none; align-items: center; justify-content: center;
+  }
+  .modal-backdrop.active { display: flex; }
+  .modal {
+    width: 420px; max-width: 92vw;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    padding: 18px 20px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  }
+  .modal h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .modal p { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .modal input {
+    width: 100%; padding: 8px 10px; margin-bottom: 14px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--btn-border); border-radius: 4px;
+    font-family: inherit; font-size: 13px; outline: none;
+  }
+  .modal input:focus { border-color: var(--on-border); }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Header -->
+  <header class="header">
+    <div class="brand">
+      <h1 id="gameTitle">GRAVITEAM TACTICS: MIUS-FRONT</h1>
+      <div class="brand-sub">
+        <span>Mod Manager</span>
+        <span>•</span>
+        <button class="game-path-btn" id="btnPickGame" title="Click to change game folder">Detecting game folder...</button>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="status-pill" id="gameStatusPill">
+        <span class="status-dot"></span>
+        <span id="gameStatusText">READY</span>
+      </div>
+      <button class="btn primary" id="btnLaunch" title="Launch via Steam (or starter_x64.exe)">&#9654; PLAY</button>
+    </div>
+  </header>
+
+  <!-- Toolbar -->
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <button class="btn" id="btnAddArchive">+ Add Archive</button>
+      <button class="btn" id="btnAddFolder">+ Add Folder</button>
+      <button class="btn" id="btnRefresh">&#8635; Refresh</button>
+    </div>
+    <div class="toolbar-group">
+      <select class="preset-select" id="presetSelect" title="Switch mod preset">
+        <option value="">Presets...</option>
+      </select>
+      <button class="btn sm" id="btnSavePreset" title="Save current enabled mods as a preset">Save Preset</button>
+      <button class="btn sm" id="btnVanilla" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
+      <button class="btn sm" id="btnOpenGame" title="Open game directory">Game Dir</button>
+    </div>
+  </div>
+
+  <!-- Unmanaged Installed Mods Banner -->
+  <div class="banner hidden" id="unmanagedBanner">
+    <div class="banner-text" id="unmanagedText"></div>
+    <button class="btn warn sm" id="btnAdoptAll">Track Installed</button>
+  </div>
+
+  <!-- List Header -->
+  <div class="list-header">
+    <span>MODS &nbsp;(TOP = HIGHEST ADDON PRIORITY &nbsp;•&nbsp; DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
+    <span class="list-header-right" id="countTop">0 enabled / 0 total</span>
+  </div>
+
+  <!-- Mod List -->
+  <main class="mod-list" id="modList"></main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="footer-msg" id="statusMsg">Ready.</div>
+    <div class="footer-right">
+      <span id="countFooter">0 ON • 0 OFF</span>
+      <span>v1.0.0</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Drag-and-Drop Overlay -->
+<div class="drop-overlay" id="dropOverlay">
+  <div class="drop-box">
+    <h2>Drop Mod to Import</h2>
+    <p>Supports .gt3ext, .gt2extension, .zip archives and unpacked mod folders</p>
+  </div>
+</div>
+
+<!-- Modal -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal">
+    <h3 id="modalTitle"></h3>
+    <p id="modalBody"></p>
+    <input type="text" id="modalInput" style="display:none" placeholder="e.g. Co-op Night">
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel">Cancel</button>
+      <button class="btn primary" id="modalConfirm">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const post = (msg) => {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(msg);
+  }
+};
+
+let state = {
+  game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
+  game_dir: "",
+  running_processes: [],
+  mods: [],
+  unmanaged: [],
+  presets: [],
+};
+
+let modalHandler = null;
+function openModal({ title, body, confirmText = "Confirm", danger = false, input = false, defaultValue = "", onConfirm }) {
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalBody").textContent = body;
+  const inp = document.getElementById("modalInput");
+  inp.style.display = input ? "block" : "none";
+  inp.value = defaultValue;
+  const cbtn = document.getElementById("modalConfirm");
+  cbtn.textContent = confirmText;
+  cbtn.className = danger ? "btn danger" : "btn primary";
+  modalHandler = () => onConfirm(inp.value);
+  document.getElementById("modalBackdrop").classList.add("active");
+  if (input) setTimeout(() => inp.focus(), 20);
+}
+function closeModal() {
+  document.getElementById("modalBackdrop").classList.remove("active");
+  modalHandler = null;
+}
+document.getElementById("modalCancel").onclick = closeModal;
+document.getElementById("modalConfirm").onclick = () => {
+  const fn = modalHandler;
+  closeModal();
+  if (fn) fn();
+};
+document.getElementById("modalInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") document.getElementById("modalConfirm").click();
+  if (e.key === "Escape") closeModal();
+});
+
+function setStatus(msg, kind = "info") {
+  const el = document.getElementById("statusMsg");
+  el.textContent = msg || "Ready.";
+  el.className = "footer-msg" + (kind === "ok" ? " ok" : kind === "warn" ? " warn" : kind === "error" ? " error" : "");
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function render() {
+  const locked = state.running_processes && state.running_processes.length > 0;
+
+  document.getElementById("gameTitle").textContent = (state.game_title || "GRAVITEAM TACTICS: MIUS-FRONT").toUpperCase();
+  const pathBtn = document.getElementById("btnPickGame");
+  pathBtn.textContent = state.game_dir || "Click to select game folder";
+  pathBtn.title = (state.game_dir || "") + "\nClick to switch game folder";
+
+  const pill = document.getElementById("gameStatusPill");
+  const stxt = document.getElementById("gameStatusText");
+  if (locked) {
+    pill.classList.add("locked");
+    stxt.textContent = "GAME RUNNING (" + state.running_processes[0] + ")";
+  } else {
+    pill.classList.remove("locked");
+    stxt.textContent = "READY";
+  }
+
+  document.getElementById("btnLaunch").disabled = locked || !state.game_dir;
+  document.getElementById("btnVanilla").disabled = locked || !state.game_dir;
+  document.getElementById("btnAddArchive").disabled = !state.game_dir;
+  document.getElementById("btnAddFolder").disabled = !state.game_dir;
+
+  // Presets dropdown
+  const sel = document.getElementById("presetSelect");
+  sel.innerHTML = `<option value="">Presets (${state.presets.length})</option>`;
+  for (const p of state.presets) {
+    const opt = document.createElement("option");
+    opt.value = p.name;
+    opt.textContent = `${p.name} (${p.enabled_ids.length} mods)`;
+    sel.appendChild(opt);
+  }
+  sel.disabled = locked || state.presets.length === 0;
+
+  // Unmanaged banner
+  const banner = document.getElementById("unmanagedBanner");
+  if (state.unmanaged && state.unmanaged.length > 0) {
+    const names = state.unmanaged.map((u) => u.name).join(", ");
+    const noun = state.unmanaged.length === 1 ? "mod" : "mods";
+    document.getElementById("unmanagedText").textContent =
+      `Detected ${state.unmanaged.length} already-installed ${noun}: ${names}`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+
+  // Counters
+  const total = state.mods.length;
+  const enabledCount = state.mods.filter((m) => m.enabled).length;
+  document.getElementById("countTop").textContent = `${enabledCount} enabled  /  ${total} total`;
+  document.getElementById("countFooter").textContent = `${enabledCount} ON • ${total - enabledCount} OFF`;
+
+  // Mod list
+  const list = document.getElementById("modList");
+  if (!state.game_dir) {
+    list.innerHTML = `
+      <div class="empty-state">
+        <h2>Game Folder Not Found</h2>
+        <p>Click the folder path in the top bar to select your Graviteam Tactics installation (containing <code>starter_x64.exe</code>).</p>
+      </div>`;
+    return;
+  }
+
+  if (total === 0) {
+    const hint = state.unmanaged.length > 0
+      ? "Click <b>Track Installed</b> above to manage your existing mods, or drag &amp; drop a <code>.gt3ext</code> / <code>.zip</code> / folder onto this window."
+      : "Drag &amp; drop a <code>.gt3ext</code>, <code>.gt2extension</code>, <code>.zip</code>, or mod folder onto this window — or use <b>+ Add Archive</b> / <b>+ Add Folder</b>.";
+    list.innerHTML = `
+      <div class="empty-state">
+        <h2>No mods tracked yet</h2>
+        <p>${hint}</p>
+      </div>`;
+    return;
+  }
+
+  let html = "";
+  state.mods.forEach((m, idx) => {
+    const outOfSync = m.enabled && m.health !== "ok";
+    const cardCls = "mod-card" + (outOfSync ? " warning" : m.enabled ? " enabled" : "");
+    const kindCls = m.kind === "dll" ? "dll" : m.kind === "hybrid" ? "hybrid" : "addon";
+
+    let badges = `<span class="badge ${kindCls}">${escapeHtml(m.kind.toUpperCase())}</span>`;
+    if (m.load_rank > 0) {
+      badges += `<span class="badge rank">LOAD #${m.load_rank}</span>`;
+    }
+    if (outOfSync) {
+      const label = m.health === "missing_files" ? "MISSING FILES" : "NOT IN PATHS.CFGPACK";
+      badges += `<span class="badge warn" title="Files were changed outside Mod Manager. Click Repair to resync.">${label}</span>`;
+    }
+    if (m.conflicts && m.conflicts.length > 0) {
+      const winsAll = m.conflicts.every((c) => c.this_wins);
+      const tip = m.conflicts.map((c) => {
+        const verb = c.this_wins ? "Overrides" : "Overridden by";
+        return `${verb} ${c.other_mod_name}: ${c.shared_entries.slice(0, 6).join(", ")}${c.shared_entries.length > 6 ? " ..." : ""}`;
+      }).join("\n");
+      const cls = winsAll ? "conflict-win" : "conflict-lose";
+      const lbl = winsAll ? "OVERRIDES" : "OVERRIDDEN";
+      badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${lbl}</span>`;
+    }
+
+    const parts = [];
+    if (m.addon_folder) parts.push(`data/addons/${m.addon_folder}`);
+    if (m.root_files && m.root_files.length > 0) {
+      const prev = m.root_files.slice(0, 3).join(", ") + (m.root_files.length > 3 ? ` (+${m.root_files.length - 3} more)` : "");
+      parts.push(prev);
+    }
+    if (m.authors) parts.push(m.authors);
+    if (m.version) parts.push(m.version);
+
+    const repairBtn = outOfSync
+      ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${locked ? "disabled" : ""}>Repair</button>`
+      : "";
+
+    html += `
+      <div class="${cardCls}">
+        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${locked ? "disabled" : ""}>
+          ${m.enabled ? "ON" : "OFF"}
+        </button>
+        <div class="mod-info">
+          <div class="mod-title-row">
+            <span class="mod-name">${escapeHtml(m.name)}</span>
+            ${badges}
+          </div>
+          <div class="mod-meta">${escapeHtml(parts.join("  •  ") || m.id)}</div>
+        </div>
+        <div class="mod-actions">
+          ${repairBtn}
+          <button class="btn icon" title="Move up (higher priority)" data-act="up" data-id="${escapeHtml(m.id)}" ${(locked || idx === 0) ? "disabled" : ""}>&#9650;</button>
+          <button class="btn icon" title="Move down (lower priority)" data-act="down" data-id="${escapeHtml(m.id)}" ${(locked || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
+          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${locked ? "disabled" : ""}>Remove</button>
+        </div>
+      </div>`;
+  });
+  list.innerHTML = html;
+}
+
+// Mod card event delegation
+document.getElementById("modList").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act;
+  const id = btn.dataset.id;
+  if (act === "toggle") post({ cmd: "toggle", id });
+  else if (act === "repair") post({ cmd: "repair", id });
+  else if (act === "up") post({ cmd: "move", id, delta: -1 });
+  else if (act === "down") post({ cmd: "move", id, delta: 1 });
+  else if (act === "remove") {
+    openModal({
+      title: "Remove Mod",
+      body: `Remove "${btn.dataset.name}" from the Mod Manager? If enabled, its files will be cleanly removed from the game folder first.`,
+      confirmText: "Remove",
+      danger: true,
+      onConfirm: () => post({ cmd: "remove", id }),
+    });
+  }
+});
+
+// Toolbar & Header bindings
+document.getElementById("btnPickGame").onclick = () => post({ cmd: "pick_game_dir" });
+document.getElementById("btnLaunch").onclick = () => post({ cmd: "launch_game" });
+document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
+document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });
+document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
+document.getElementById("btnOpenGame").onclick = () => post({ cmd: "open_game_dir" });
+document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
+
+document.getElementById("btnVanilla").onclick = () => {
+  openModal({
+    title: "Restore Vanilla",
+    body: "Disable all enabled mods and restore your clean vanilla data/paths.cfgpack? Your mods stay saved in the manager so you can re-enable them anytime.",
+    confirmText: "Restore Vanilla",
+    onConfirm: () => post({ cmd: "restore_vanilla" }),
+  });
+};
+
+document.getElementById("btnSavePreset").onclick = () => {
+  openModal({
+    title: "Save Mod Preset",
+    body: "Save your currently enabled mods and load order as a 1-click preset:",
+    confirmText: "Save Preset",
+    input: true,
+    onConfirm: (name) => {
+      if (name && name.trim()) post({ cmd: "save_preset", name: name.trim() });
+    },
+  });
+};
+
+document.getElementById("presetSelect").addEventListener("change", (e) => {
+  const name = e.target.value;
+  e.target.value = "";
+  if (name) post({ cmd: "apply_preset", name });
+});
+
+// Native WebView2 Drag-and-Drop (files & folders via AdditionalObjects!)
+let dragDepth = 0;
+const overlay = document.getElementById("dropOverlay");
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth++;
+  overlay.classList.add("active");
+});
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+});
+window.addEventListener("dragleave", (e) => {
+  e.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) overlay.classList.remove("active");
+});
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  overlay.classList.remove("active");
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    if (window.chrome && window.chrome.webview && window.chrome.webview.postMessageWithAdditionalObjects) {
+      window.chrome.webview.postMessageWithAdditionalObjects({ cmd: "drop" }, Array.from(e.dataTransfer.files));
+    }
+  }
+});
+
+// Incoming state updates from C++ host
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener("message", (evt) => {
+    const msg = evt.data;
+    if (!msg) return;
+    if (msg.type === "state") {
+      state = msg.data;
+      render();
+    }
+    if (msg.status) {
+      setStatus(msg.status, msg.status_kind || "info");
+    }
+  });
+  post({ cmd: "init" });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,138 @@
+#pragma once
+#include <filesystem>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace gtmf {
+
+class ModManagerError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+class GameRunningError : public ModManagerError {
+public:
+    using ModManagerError::ModManagerError;
+};
+
+class FileCollisionError : public ModManagerError {
+public:
+    using ModManagerError::ModManagerError;
+};
+
+struct ModRecord {
+    std::string id;
+    std::string name;
+    std::string kind; // "addon" | "dll" | "hybrid"
+    bool enabled = false;
+    std::string addon_folder;
+    std::string authors;
+    std::string version;
+    std::vector<std::string> root_files;
+    std::vector<std::string> deployed_root_files;
+    std::vector<std::string> backed_up_vanilla_files;
+    std::string added_at;
+    std::string source_note;
+};
+
+struct DetectedMod {
+    std::string suggested_id;
+    std::string name;
+    std::string kind; // "addon" | "dll"
+    std::string addon_folder;
+    std::vector<std::string> root_files;
+    std::string authors;
+    std::string version;
+    std::string detail;
+};
+
+struct PresetRecord {
+    std::string name;
+    std::vector<std::string> enabled_ids; // in priority order
+};
+
+struct AddonConflictInfo {
+    std::string other_mod_id;
+    std::string other_mod_name;
+    bool this_wins = true; // true if this mod has higher priority than other_mod
+    std::vector<std::string> shared_entries; // e.g. "ui_params", "common_res_mod"
+};
+
+class ModManager {
+public:
+    using ProcessChecker = std::function<std::vector<std::string>()>;
+
+    ModManager(
+        const std::filesystem::path& game_dir,
+        const std::filesystem::path& store_dir,
+        ProcessChecker proc_checker = nullptr
+    );
+
+    const std::filesystem::path& game_dir() const { return game_dir_; }
+    const std::filesystem::path& store_dir() const { return store_dir_; }
+    std::filesystem::path mods_dir() const { return store_dir_ / "mods"; }
+    std::filesystem::path backups_dir() const { return store_dir_ / "backups"; }
+    std::filesystem::path vanilla_files_dir() const { return backups_dir() / "vanilla_files"; }
+    std::filesystem::path vanilla_paths_backup() const { return backups_dir() / "paths.cfgpack.vanilla"; }
+    std::filesystem::path paths_cfgpack() const { return game_dir_ / "data" / "paths.cfgpack"; }
+    std::filesystem::path addons_dir() const { return game_dir_ / "data" / "addons"; }
+    std::filesystem::path mod_stage_dir(const std::string& mod_id) const { return mods_dir() / mod_id; }
+
+    const std::vector<ModRecord>& mods() const { return mods_; }
+    const std::vector<PresetRecord>& presets() const { return presets_; }
+    const ModRecord& get_mod(const std::string& mod_id) const;
+
+    std::vector<std::string> get_running_processes() const;
+    std::vector<std::pair<std::string, uint32_t>> get_registered_addon_paths() const;
+    std::string check_mod_health(const ModRecord& mod) const;
+
+    std::vector<DetectedMod> scan_unmanaged_mods() const;
+    ModRecord adopt_detected_mod(const DetectedMod& detected);
+    std::vector<ModRecord> adopt_all_detected();
+
+    ModRecord import_mod(const std::filesystem::path& source_path, bool enable_after = false);
+    ModRecord enable_mod(const std::string& mod_id);
+    ModRecord disable_mod(const std::string& mod_id);
+    ModRecord toggle_mod(const std::string& mod_id);
+    ModRecord repair_mod(const std::string& mod_id);
+    void remove_mod(const std::string& mod_id);
+    bool move_mod(const std::string& mod_id, int delta);
+    int disable_all_mods(); // 1-click Restore Vanilla
+
+    // Presets
+    void save_preset(const std::string& name);
+    void apply_preset(const std::string& name);
+    void delete_preset(const std::string& name);
+
+    // Cross-addon .flatdata (AZP3) table conflict analysis
+    std::unordered_map<std::string, std::vector<AddonConflictInfo>> analyze_addon_conflicts() const;
+
+    void rebuild_paths_cfgpack();
+
+private:
+    std::filesystem::path game_dir_;
+    std::filesystem::path store_dir_;
+    std::filesystem::path state_path_;
+    ProcessChecker proc_checker_;
+
+    std::vector<ModRecord> mods_;
+    std::vector<PresetRecord> presets_;
+
+    ModRecord& get_mod_mut(const std::string& mod_id);
+    void validate_game_dir() const;
+    void ensure_store_dirs() const;
+    void ensure_vanilla_paths_backup() const;
+    void load_state();
+    void save_state() const;
+    void require_game_closed() const;
+
+    std::string unique_id(const std::string& base) const;
+    std::string unique_addon_folder(const std::string& base, const std::string& ignore_mod_id = "") const;
+    void check_root_collisions(const std::string& mod_id, const std::vector<std::string>& files) const;
+    void prune_empty_parents(const std::filesystem::path& dir) const;
+};
+
+} // namespace gtmf

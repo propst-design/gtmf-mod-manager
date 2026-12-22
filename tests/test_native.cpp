@@ -1,0 +1,290 @@
+#include "../src/core/azcf.h"
+#include "../src/core/azp3.h"
+#include "../src/core/mod_manager.h"
+#include "../src/core/steam_detect.h"
+#include "../third_party/miniz/miniz.h"
+
+#include <windows.h>
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace gtmf;
+
+#define CHECK(cond) do { \
+    if (!(cond)) { \
+        std::cerr << "FAIL at line " << __LINE__ << ": " << #cond << "\n"; \
+        return 1; \
+    } \
+} while (0)
+
+namespace {
+
+std::vector<uint8_t> read_bytes(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+void write_bytes(const fs::path& p, const std::vector<uint8_t>& b) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    if (!b.empty()) f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+
+void write_text(const fs::path& p, const std::string& s) {
+    write_bytes(p, std::vector<uint8_t>(s.begin(), s.end()));
+}
+
+std::string read_text(const fs::path& p) {
+    auto b = read_bytes(p);
+    return std::string(b.begin(), b.end());
+}
+
+std::vector<uint8_t> make_synthetic_paths() {
+    azcf::Document doc;
+    doc.name = "paths_gtmf";
+    azcf::Block root;
+    root.idx = 0; root.type = 0; root.children = {1};
+    azcf::Block obj;
+    obj.idx = 1; obj.name = "i_objman:objman"; obj.type = 2; obj.fmt = "su";
+    obj.rows = {
+        {azcf::Cell::make_str("data\\addons\\op_victory"), azcf::Cell::make_u32(4)},
+        {azcf::Cell::make_str("data\\addons\\stal_donets"), azcf::Cell::make_u32(4)},
+        {azcf::Cell::make_str("data\\oprum"), azcf::Cell::make_u32(3)},
+    };
+    doc.blocks = {root, obj};
+    return azcf::write_azcf(doc);
+}
+
+std::vector<uint8_t> make_desc(const std::string& name, const std::string& authors, const std::string& path_id, uint32_t ver) {
+    azcf::Document doc;
+    doc.name = path_id + "_desc";
+    azcf::Block root; root.idx = 0; root.type = 0; root.children = {1, 2, 3};
+    azcf::Block upd; upd.idx = 1; upd.name = "i_updater:updater"; upd.type = 1;
+    upd.kv = {
+        {"path", azcf::Cell::make_str(path_id)},
+        {"desc", azcf::Cell::make_str("")},
+        {"authors", azcf::Cell::make_str(authors)},
+        {"version", azcf::Cell::make_u32(ver)},
+    };
+    azcf::Block ldef; ldef.idx = 2; ldef.name = "loc_def"; ldef.type = 1;
+    ldef.kv = {{"desc", azcf::Cell::make_str(name)}};
+    azcf::Block lrus; lrus.idx = 3; lrus.name = "loc_rus"; lrus.type = 1;
+    lrus.kv = {{"desc", azcf::Cell::make_str(name)}};
+    doc.blocks = {root, upd, ldef, lrus};
+    return azcf::write_azcf(doc);
+}
+
+// Build a valid minimal AZP3 .flatdata archive for testing conflict inspection
+std::vector<uint8_t> make_flatdata(const std::vector<std::pair<std::string, std::string>>& entries) {
+    uint32_t cnt = static_cast<uint32_t>(entries.size());
+    uint32_t cap = 16;
+    uint32_t toc_end = 0x40u + cap * 8u + cnt * 128u;
+    std::vector<uint8_t> out(toc_end, 0);
+    std::memcpy(out.data(), "AZP3", 4);
+    std::memcpy(out.data() + 4, &cnt, 4);
+    std::memcpy(out.data() + 8, &cap, 4);
+    std::memcpy(out.data() + 16, &toc_end, 4);
+    for (uint32_t i = 0; i < cnt; ++i) {
+        size_t off = 0x40u + cap * 8u + static_cast<size_t>(i) * 128u;
+        const auto& [nm, tp] = entries[i];
+        std::memcpy(out.data() + off + 32, nm.data(), std::min<size_t>(nm.size(), 31));
+        std::memcpy(out.data() + off + 64, tp.data(), std::min<size_t>(tp.size(), 31));
+        std::memcpy(out.data() + off + 96, "loc_def", 7);
+    }
+    return out;
+}
+
+void write_zip(const fs::path& zip_path, const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
+    mz_zip_archive z = {};
+    mz_zip_writer_init_heap(&z, 0, 0);
+    for (const auto& [name, data] : files) {
+        mz_zip_writer_add_mem(&z, name.c_str(), data.data(), data.size(), MZ_DEFAULT_COMPRESSION);
+    }
+    void* buf = nullptr;
+    size_t sz = 0;
+    mz_zip_writer_finalize_heap_archive(&z, &buf, &sz);
+    write_bytes(zip_path, std::vector<uint8_t>(static_cast<uint8_t*>(buf), static_cast<uint8_t*>(buf) + sz));
+    mz_free(buf);
+    mz_zip_writer_end(&z);
+}
+
+struct TempWorkspace {
+    fs::path root;
+    TempWorkspace() {
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        root = fs::path(tmp) / (L"gtmf_mm_cpp_test_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64()));
+        fs::create_directories(root);
+    }
+    ~TempWorkspace() {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+
+} // namespace
+
+int main() {
+    std::cout << "=== GTMF Mod Manager Native C++17 Test Suite ===\n";
+
+    // Test 1: AZCF round-trip on live game files (when present) + synthetic AZCF
+    {
+        auto syn = make_synthetic_paths();
+        auto d1 = azcf::parse_azcf(syn);
+        auto r1 = azcf::write_azcf(d1);
+        auto d2 = azcf::parse_azcf(r1);
+        CHECK(azcf::get_objman_rows(d1) == azcf::get_objman_rows(d2));
+
+        fs::path live_game = fs::current_path().parent_path();
+        for (const char* rel : {"data/paths.cfgpack", "data/addons/op_victory/desc.addpack", "data/addons/stal_donets/desc.addpack"}) {
+            fs::path p = live_game / rel;
+            if (!fs::is_regular_file(p)) continue;
+            auto raw = read_bytes(p);
+            auto a = azcf::parse_azcf(raw);
+            auto rebuilt = azcf::write_azcf(a);
+            auto b = azcf::parse_azcf(rebuilt);
+            CHECK(a.name == b.name);
+            CHECK(a.blocks.size() == b.blocks.size());
+            for (size_t i = 0; i < a.blocks.size(); ++i) {
+                CHECK(a.blocks[i].name == b.blocks[i].name);
+                CHECK(a.blocks[i].type == b.blocks[i].type);
+                CHECK(a.blocks[i].rows.size() == b.blocks[i].rows.size());
+                CHECK(a.blocks[i].kv.size() == b.blocks[i].kv.size());
+            }
+            std::cout << "  [PASS] Live AZCF round-trip: " << rel << " (" << raw.size() << "B -> " << rebuilt.size() << "B)\n";
+        }
+    }
+
+    // Test 2: Full lifecycle (gt3ext import, enable, reorder, AZP3 conflict detection, presets, Restore Vanilla)
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_bytes(gd / "data/addons/op_victory/desc.addpack", make_desc("DLC Operation Victory", "Graviteam", "ma_op_victory", 100));
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        std::vector<std::string> running;
+        ModManager mm(gd, st, [&]() { return running; });
+
+        fs::path pkg_a = ws.root / "alpha.gt3ext";
+        write_zip(pkg_a, {
+            {"core/desc.addpack", make_desc("Alpha Tank Mod", "Modder A", "alpha_tank", 105)},
+            {"core/shared/packed_data/tabs_alpha.flatdata", make_flatdata({{"ui_params", "config"}, {"techn_alpha", "config"}})},
+        });
+
+        fs::path pkg_b = ws.root / "beta.zip";
+        write_zip(pkg_b, {
+            {"beta_wrap/desc.addpack", make_desc("Beta UI Mod", "Modder B", "beta_ui", 210)},
+            {"beta_wrap/shared/packed_data/tabs_beta.flatdata", make_flatdata({{"ui_params", "config"}, {"qbattle", "config"}})},
+        });
+
+        auto a = mm.import_mod(pkg_a);
+        auto b = mm.import_mod(pkg_b);
+        CHECK(a.name == "Alpha Tank Mod" && a.version == "v1.05" && a.kind == "addon" && !a.enabled);
+        CHECK(b.name == "Beta UI Mod" && b.version == "v2.10" && b.kind == "addon");
+
+        // Running-game guard blocks enable
+        running = {"starter_x64.exe"};
+        bool caught_running = false;
+        try { mm.enable_mod(a.id); } catch (const GameRunningError&) { caught_running = true; }
+        CHECK(caught_running);
+        running.clear();
+
+        mm.enable_mod(a.id);
+        mm.enable_mod(b.id);
+        auto rows = mm.get_registered_addon_paths();
+        CHECK(rows.size() >= 2 && rows[0].first == "data\\addons\\alpha_tank" && rows[0].second == 6);
+        CHECK(rows[1].first == "data\\addons\\beta_ui" && rows[1].second == 5);
+
+        // Cross-addon .flatdata (AZP3) conflict detection!
+        auto conflicts = mm.analyze_addon_conflicts();
+        CHECK(conflicts.count(a.id) == 1 && conflicts[a.id][0].this_wins == true);
+        CHECK(conflicts[a.id][0].shared_entries.size() == 1 && conflicts[a.id][0].shared_entries[0] == "ui_params");
+        CHECK(conflicts.count(b.id) == 1 && conflicts[b.id][0].this_wins == false);
+
+        // Save preset, move beta up, check priorities swap, then apply preset to restore order!
+        mm.save_preset("AlphaFirst");
+        CHECK(mm.move_mod(b.id, -1));
+        rows = mm.get_registered_addon_paths();
+        CHECK(rows[0].first == "data\\addons\\beta_ui" && rows[0].second == 6);
+
+        // Restore Vanilla
+        int disabled = mm.disable_all_mods();
+        CHECK(disabled == 2);
+        CHECK(!fs::exists(gd / "data/addons/alpha_tank"));
+        CHECK(!fs::exists(gd / "data/addons/beta_ui"));
+        CHECK(fs::is_regular_file(gd / "data/addons/op_victory/desc.addpack"));
+
+        // Apply saved preset -> re-enables both in AlphaFirst order!
+        mm.apply_preset("AlphaFirst");
+        rows = mm.get_registered_addon_paths();
+        CHECK(rows[0].first == "data\\addons\\alpha_tank" && rows[0].second == 6);
+        CHECK(rows[1].first == "data\\addons\\beta_ui" && rows[1].second == 5);
+
+        std::cout << "  [PASS] Addon lifecycle, AZP3 conflict detection, presets, and Restore Vanilla\n";
+    }
+
+    // Test 3: DLL collisions, .ini preservation, adopting tiger2 + coop + trench_dig, zip-slip, repair
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_bytes(gd / "data/addons/tiger2/desc.addpack", make_desc("Tiger II Mod", "Custom Mod", "tiger2", 100));
+        write_bytes(gd / "data/addons/tiger2/shared/packed_data/tabs_t2.flatdata", make_flatdata({{"techn_pz6b", "config"}}));
+        write_text(gd / "dinput8.dll", "DLL_COOP");
+        write_text(gd / "gtmf_coop_bridge.exe", "EXE_BRIDGE");
+        write_text(gd / "gtmf_coop.ini", "[coop]\nhost_ip=127.0.0.1\n");
+        write_text(gd / "winmm.dll", "DLL_TRENCH");
+        write_text(gd / "gtmf_trench.ini", "[trench]\nstage1_sec=25\n");
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        auto det = mm.scan_unmanaged_mods();
+        CHECK(det.size() == 3);
+        mm.adopt_all_detected();
+        CHECK(mm.scan_unmanaged_mods().empty());
+
+        // Import colliding dinput8.dll mod
+        fs::path alt_dir = ws.root / "alt_dll";
+        write_text(alt_dir / "dinput8.dll", "DLL_ALT");
+        auto alt = mm.import_mod(alt_dir);
+        bool caught_col = false;
+        try { mm.enable_mod(alt.id); } catch (const FileCollisionError&) { caught_col = true; }
+        CHECK(caught_col);
+        CHECK(read_text(gd / "dinput8.dll") == "DLL_COOP");
+
+        // Edit gtmf_coop.ini -> disable -> verify removed -> re-enable -> verify edit preserved!
+        write_text(gd / "gtmf_coop.ini", "[coop]\nhost_ip=10.0.0.77\n");
+        mm.disable_mod("gtmf_coop");
+        CHECK(!fs::exists(gd / "dinput8.dll"));
+        CHECK(!fs::exists(gd / "gtmf_coop.ini"));
+        mm.enable_mod("gtmf_coop");
+        CHECK(read_text(gd / "gtmf_coop.ini").find("10.0.0.77") != std::string::npos);
+
+        // Zip-slip guard
+        fs::path bad_zip = ws.root / "evil.zip";
+        write_zip(bad_zip, {{"../escape.dll", {'B', 'A', 'D'}}});
+        bool caught_slip = false;
+        try { mm.import_mod(bad_zip); } catch (const ModManagerError&) { caught_slip = true; }
+        CHECK(caught_slip);
+
+        // Health check + repair
+        fs::remove_all(gd / "data/addons/tiger2");
+        CHECK(mm.check_mod_health(mm.get_mod("tiger2")) == "missing_files");
+        mm.repair_mod("tiger2");
+        CHECK(mm.check_mod_health(mm.get_mod("tiger2")) == "ok");
+
+        std::cout << "  [PASS] Adopt 3 mods, DLL collision guard, .ini sync, zip-slip, and repair\n";
+    }
+
+    std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
+    return 0;
+}

@@ -1,0 +1,3 @@
+#include "resources.h"
+
+IDR_HTML_UI RCDATA "index.html"

@@ -1,26 +1,52 @@
-# Graviteam Tactics: Mius-Front — Mod Manager
+# Graviteam Tactics — Mod Manager
 
-A simple, robust desktop mod manager for **Graviteam Tactics: Mius-Front** that cleanly moves mods in and out of your game directory and toggles them **ON / OFF** with zero external dependencies (Python 3.10+ stdlib + Tkinter).
+A fast, zero-dependency, native Windows mod manager for **Graviteam Tactics: Mius-Front** *(and **Tank Warfare: Tunisia 1943**)*.
 
-Supports both **engine addon mods** (`data/addons/<id>/` + binary `data/paths.cfgpack` registration) and **native DLL / root mods** (such as `dinput8.dll` / [gtmf-coop](https://github.com/propst-design/gtmf-coop), `winmm.dll` / Trench Digging, companion `.exe`/`.ini` files, and loose `data/` overrides).
+Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Just drag & drop mods, toggle them **ON / OFF**, and play.
 
-## Quick Start
+---
 
-1. Clone or extract this repo into your **`Graviteam Tactics Mius-Front`** folder as `gtmf_mod_manager/` (or anywhere else — it will prompt for your game folder if not placed inside it).
-2. Double-click **`ModManager.bat`** or **`ModManager.pyw`**.
-3. If you already have custom mods installed (e.g. `data/addons/*`, `gtmf-coop`, `winmm.dll`), click **Track Installed** in the top banner to adopt them into the manager immediately.
-4. Use **ON / OFF** to toggle mods, **▲ / ▼** to control addon load priority, and **+ Add Archive** / **+ Add Folder** to import `.zip`, `.gt3ext`, `.gt2extension`, or unpacked mod folders.
+## Download & Quick Start
 
-## Safety & Design
+1. Download **`GTMF-Mod-Manager.exe`** from the [Releases](../../releases/latest) page.
+2. Put it anywhere you like (Desktop, Downloads, or your game folder) and double-click it.
+   - Automatically locates your Steam installation via Registry & `libraryfolders.vdf` (or click the path in the header to pick any folder).
+   - Stores staged mods and vanilla backups cleanly in `%LOCALAPPDATA%\GTMF-Mod-Manager\` (create an empty `portable.flag` beside the `.exe` for portable mode).
+3. Already have custom mods installed? Click **Track Installed** in the top banner to adopt them in one click.
+4. Drag & drop `.gt3ext`, `.gt2extension`, `.zip`, or unpacked mod folders anywhere onto the window — then flip **ON / OFF** and click **PLAY**.
 
-- **Verified binary `data/paths.cfgpack` generation** — includes a self-contained GRAVITECH3 `AZCF` reader/writer (`core/azcf.py`). Saves an immutable vanilla baseline (`data_store/backups/paths.cfgpack.vanilla`), regenerates `data/paths.cfgpack` deterministically from enabled addons in UI load order, and round-trip parses the binary back before atomic `os.replace`.
-- **Official DLC & vanilla file protection** — official Graviteam DLCs (`op_victory`, `stal_donets`, `ma_op_moduler`, etc.) and vanilla binaries (`starter_x64.exe`, `steam_api64.dll`, `xaudio2_9redist.dll`) are never deleted. Any overridden vanilla file is backed up and restored on disable.
-- **Game-running guard** — detects running `starter_x64.exe` / `gtmf_coop_bridge.exe` via Windows Toolhelp32 API and blocks mutations while files are locked.
-- **DLL conflict guard** — refuses to silently overwrite colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
-- **Config preservation** — syncs modified `.ini` / `.cfg` / `.json` / `.toml` files back to staging before disabling a root mod so your settings survive toggles.
+---
 
-## Running Tests
+## What It Supports
 
-```bash
-python -m unittest discover -s tests -v
+- **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
+  - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip`, or unpacked addon folders.
+  - Reads `desc.addpack` metadata (mod name, author, version) automatically.
+  - Generates GRAVITECH3 binary `data/paths.cfgpack` deterministically from an immutable vanilla backup and round-trip verifies the binary before atomic replacement.
+  - **Load Order (`▲` / `▼`)** — top-most enabled addon receives highest override priority.
+  - **`.flatdata` (`AZP3`) Conflict Inspector** — scans enabled addons and shows `OVERRIDES` / `OVERRIDDEN` badges (with hover tooltips listing exact shared tables like `ui_params` or `common_res_mod`).
+- **Native DLL & Root-Overlay Mods**
+  - Full support for DLL mods like [gtmf-coop](https://github.com/propst-design/gtmf-coop) (`dinput8.dll`), Trench Digging (`winmm.dll`), ReShade, and loose `data/` overrides.
+  - **Collision guard** — refuses to silently clobber colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
+  - **Config preservation** — syncs modified `.ini` / `.cfg` / `.json` / `.toml` files back to staging before disabling so your settings survive toggles.
+- **Presets & 1-Click Restore Vanilla**
+  - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click.
+  - Click **Vanilla** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
+- **Safety First**
+  - Blocks mod changes while `starter_x64.exe` or `gtmf_coop_bridge.exe` is running.
+  - Official Graviteam DLCs (`op_victory`, `stal_donets`, `ma_op_moduler`, etc.) and vanilla game binaries are protected and never deleted.
+  - Launches through Steam (`steam://rungameid/312980`) so Steam Overlay and Cloud Saves work normally.
+
+---
+
+## Building from Source
+
+Requires Visual Studio 2019/2022 x64 Build Tools (`cl.exe`) on Windows:
+
+```bat
+build.bat
 ```
+
+`build.bat` automatically fetches the pinned third-party dependencies (`WebView2LoaderStatic.lib`, `nlohmann/json`, `miniz`), compiles **`build\GTMF-Mod-Manager.exe`**, and runs the native C++17 test suite (`build\test_native.exe`).
+
+> **Requirements:** Windows 10/11 x64 (Microsoft Edge WebView2 Runtime is built into Windows 10/11).

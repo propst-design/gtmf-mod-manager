@@ -1,0 +1,707 @@
+#define UNICODE
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+
+#include "../core/mod_manager.h"
+#include "../core/process_guard.h"
+#include "../core/steam_detect.h"
+#include "resources.h"
+
+#include "../../third_party/json/json.hpp"
+#include "../../third_party/webview2/WebView2.h"
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace {
+
+constexpr UINT_PTR kTimerPollGame = 1;
+
+// Minimal zero-dependency COM callback wrapper for WebView2 handlers
+template <typename Interface, typename Fn>
+class ComCallback final : public Interface {
+public:
+    explicit ComCallback(Fn fn) : fn_(std::move(fn)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(Interface)) {
+            *ppv = static_cast<Interface*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --ref_;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    template <typename... Args>
+    HRESULT STDMETHODCALLTYPE Invoke(Args... args) {
+        return fn_(args...);
+    }
+
+private:
+    std::atomic<ULONG> ref_{1};
+    Fn fn_;
+};
+
+// Concrete handler classes (needed so virtual Invoke signatures match exact COM vtable!)
+template <typename Fn>
+class EnvCompletedHandler final : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler {
+public:
+    explicit EnvCompletedHandler(Fn fn) : fn_(std::move(fn)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler) {
+            *ppv = this; AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Environment* env) override { return fn_(res, env); }
+private:
+    std::atomic<ULONG> ref_{1};
+    Fn fn_;
+};
+
+template <typename Fn>
+class CtrlCompletedHandler final : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler {
+public:
+    explicit CtrlCompletedHandler(Fn fn) : fn_(std::move(fn)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler) {
+            *ppv = this; AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Controller* ctrl) override { return fn_(res, ctrl); }
+private:
+    std::atomic<ULONG> ref_{1};
+    Fn fn_;
+};
+
+template <typename Fn>
+class WebMsgHandler final : public ICoreWebView2WebMessageReceivedEventHandler {
+public:
+    explicit WebMsgHandler(Fn fn) : fn_(std::move(fn)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2WebMessageReceivedEventHandler) {
+            *ppv = this; AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) override {
+        return fn_(sender, args);
+    }
+private:
+    std::atomic<ULONG> ref_{1};
+    Fn fn_;
+};
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+    return out;
+}
+
+std::string wide_to_utf8(const std::wstring& ws) {
+    if (ws.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+fs::path get_exe_dir() {
+    wchar_t buf[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return fs::path(buf).parent_path();
+}
+
+std::string load_embedded_html() {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_HTML_UI), RT_RCDATA);
+    if (!res) return "<html><body style='background:#131619;color:#fff'>Missing UI resource</body></html>";
+    HGLOBAL hglob = LoadResource(nullptr, res);
+    if (!hglob) return {};
+    DWORD sz = SizeofResource(nullptr, res);
+    const char* ptr = static_cast<const char*>(LockResource(hglob));
+    return std::string(ptr, sz);
+}
+
+std::wstring pick_folder_dialog(HWND owner, const wchar_t* title) {
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    dlg->SetTitle(title);
+    std::wstring result;
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                result = p;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return result;
+}
+
+std::vector<std::wstring> pick_archives_dialog(HWND owner) {
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
+    dlg->SetTitle(L"Select Mod Archive (.gt3ext, .gt2extension, .zip)");
+    COMDLG_FILTERSPEC filters[] = {
+        {L"Graviteam Mod Archives (*.gt3ext;*.gt2extension;*.zip)", L"*.gt3ext;*.gt2extension;*.zip"},
+        {L"All Files (*.*)", L"*.*"},
+    };
+    dlg->SetFileTypes(2, filters);
+
+    std::vector<std::wstring> results;
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItemArray* arr = nullptr;
+        if (SUCCEEDED(dlg->GetResults(&arr)) && arr) {
+            DWORD count = 0;
+            arr->GetCount(&count);
+            for (DWORD i = 0; i < count; ++i) {
+                IShellItem* item = nullptr;
+                if (SUCCEEDED(arr->GetItemAt(i, &item)) && item) {
+                    PWSTR p = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                        results.emplace_back(p);
+                        CoTaskMemFree(p);
+                    }
+                    item->Release();
+                }
+            }
+            arr->Release();
+        }
+    }
+    dlg->Release();
+    return results;
+}
+
+struct AppHost {
+    HWND hwnd = nullptr;
+    ICoreWebView2Controller* controller = nullptr;
+    ICoreWebView2* webview = nullptr;
+
+    fs::path exe_dir;
+    fs::path app_data_dir;
+    fs::path config_path;
+    fs::path game_dir;
+    std::string game_title = "Graviteam Tactics: Mius-Front";
+    std::string steam_app_id = "312980";
+    std::unique_ptr<gtmf::ModManager> manager;
+    std::vector<std::string> last_running;
+
+    void init_paths(const std::wstring& cli_game_dir) {
+        exe_dir = get_exe_dir();
+        app_data_dir = gtmf::steam::get_app_data_dir(exe_dir);
+        fs::create_directories(app_data_dir);
+        config_path = app_data_dir / L"config.json";
+
+        // 1. CLI override if passed
+        if (!cli_game_dir.empty() && gtmf::steam::is_valid_game_dir(cli_game_dir)) {
+            set_game_dir(cli_game_dir);
+            return;
+        }
+
+        // 2. Saved config.json
+        if (fs::is_regular_file(config_path)) {
+            try {
+                std::ifstream f(config_path);
+                json cfg = json::parse(f);
+                std::string saved = cfg.value("game_dir", "");
+                if (!saved.empty()) {
+                    fs::path p = fs::u8path(saved);
+                    if (gtmf::steam::is_valid_game_dir(p)) {
+                        set_game_dir(p);
+                        return;
+                    }
+                }
+            } catch (...) {}
+        }
+
+        // 3. Auto-detect via Steam Registry / libraryfolders.vdf / exe_dir
+        auto installs = gtmf::steam::detect_game_installs(exe_dir);
+        if (!installs.empty()) {
+            game_title = installs[0].title;
+            steam_app_id = installs[0].steam_app_id;
+            set_game_dir(installs[0].dir);
+        }
+    }
+
+    void save_config() {
+        try {
+            json cfg = {{"game_dir", game_dir.u8string()}};
+            std::ofstream f(config_path, std::ios::trunc);
+            f << cfg.dump(2);
+        } catch (...) {}
+    }
+
+    void set_game_dir(const fs::path& dir) {
+        game_dir = fs::weakly_canonical(dir);
+        std::string name = game_dir.filename().u8string();
+        if (name.find("Tunisia") != std::string::npos || name.find("tunisia") != std::string::npos) {
+            game_title = "Tank Warfare: Tunisia 1943";
+            steam_app_id = "549080";
+        } else {
+            game_title = "Graviteam Tactics: Mius-Front";
+            steam_app_id = "312980";
+        }
+
+        // Per-game isolated store inside %LOCALAPPDATA%\GTMF-Mod-Manager\store_<appid>
+        fs::path store = app_data_dir / ("store_" + steam_app_id);
+        manager = std::make_unique<gtmf::ModManager>(game_dir, store);
+        save_config();
+
+        // Reuse game's icon on the native window if present
+        fs::path ico = game_dir / "data" / "common" / "shared" / "icons" / "gtmf.ico";
+        if (hwnd && fs::is_regular_file(ico)) {
+            HICON hIcon = static_cast<HICON>(LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
+            if (hIcon) {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
+            }
+        }
+    }
+
+    json build_state_json() {
+        json data = {
+            {"game_title", game_title},
+            {"game_dir", game_dir.u8string()},
+            {"running_processes", gtmf::proc::get_running_game_processes()},
+            {"mods", json::array()},
+            {"unmanaged", json::array()},
+            {"presets", json::array()},
+        };
+        if (!manager) return data;
+
+        auto conflicts = manager->analyze_addon_conflicts();
+        int rank = 0;
+        for (const auto& m : manager->mods()) {
+            int my_rank = 0;
+            if (m.enabled && (m.kind == "addon" || m.kind == "hybrid")) my_rank = ++rank;
+
+            json c_arr = json::array();
+            auto cit = conflicts.find(m.id);
+            if (cit != conflicts.end()) {
+                for (const auto& ci : cit->second) {
+                    c_arr.push_back({
+                        {"other_mod_id", ci.other_mod_id},
+                        {"other_mod_name", ci.other_mod_name},
+                        {"this_wins", ci.this_wins},
+                        {"shared_entries", ci.shared_entries},
+                    });
+                }
+            }
+
+            data["mods"].push_back({
+                {"id", m.id},
+                {"name", m.name},
+                {"kind", m.kind},
+                {"enabled", m.enabled},
+                {"addon_folder", m.addon_folder},
+                {"authors", m.authors},
+                {"version", m.version},
+                {"root_files", m.root_files},
+                {"health", manager->check_mod_health(m)},
+                {"load_rank", my_rank},
+                {"conflicts", c_arr},
+            });
+        }
+
+        for (const auto& d : manager->scan_unmanaged_mods()) {
+            data["unmanaged"].push_back({
+                {"suggested_id", d.suggested_id},
+                {"name", d.name},
+                {"kind", d.kind},
+                {"detail", d.detail},
+            });
+        }
+
+        for (const auto& p : manager->presets()) {
+            data["presets"].push_back({
+                {"name", p.name},
+                {"enabled_ids", p.enabled_ids},
+            });
+        }
+
+        return data;
+    }
+
+    void push_state(const std::string& status = "", const std::string& kind = "info") {
+        if (!webview) return;
+        json payload = {
+            {"type", "state"},
+            {"data", build_state_json()},
+        };
+        if (!status.empty()) {
+            payload["status"] = status;
+            payload["status_kind"] = kind;
+        }
+        std::wstring wjson = utf8_to_wide(payload.dump());
+        webview->PostWebMessageAsJson(wjson.c_str());
+    }
+
+    void handle_message(const std::string& msg_json, ICoreWebView2WebMessageReceivedEventArgs* args) {
+        try {
+            json req = json::parse(msg_json);
+            std::string cmd = req.value("cmd", "");
+
+            if (cmd == "init") {
+                push_state(manager ? "Ready. Game installation verified." : "Select your Graviteam Tactics folder to get started.", "info");
+                return;
+            }
+            if (cmd == "refresh") {
+                push_state("Refreshed mod state.", "info");
+                return;
+            }
+            if (cmd == "pick_game_dir") {
+                auto picked = pick_folder_dialog(hwnd, L"Select Graviteam Tactics Game Folder (containing starter_x64.exe)");
+                if (!picked.empty()) {
+                    set_game_dir(picked);
+                    push_state("Switched game folder: " + game_dir.u8string(), "ok");
+                }
+                return;
+            }
+            if (!manager) {
+                push_state("Please select your game folder first.", "warn");
+                return;
+            }
+
+            if (cmd == "toggle") {
+                auto rec = manager->toggle_mod(req.at("id").get<std::string>());
+                push_state(rec.enabled ? ("Enabled '" + rec.name + "'.") : ("Disabled '" + rec.name + "' (cleanly removed from game folder)."), "ok");
+            } else if (cmd == "repair") {
+                auto rec = manager->repair_mod(req.at("id").get<std::string>());
+                push_state("Repaired & synced '" + rec.name + "'.", "ok");
+            } else if (cmd == "move") {
+                std::string id = req.at("id").get<std::string>();
+                int delta = req.at("delta").get<int>();
+                bool moved = manager->move_mod(id, delta);
+                push_state(moved ? ("Updated load order for '" + manager->get_mod(id).name + "'.") : "Already at edge of list.", "ok");
+            } else if (cmd == "remove") {
+                std::string id = req.at("id").get<std::string>();
+                std::string name = manager->get_mod(id).name;
+                manager->remove_mod(id);
+                push_state("Removed '" + name + "'.", "ok");
+            } else if (cmd == "adopt_all") {
+                auto adopted = manager->adopt_all_detected();
+                push_state("Now tracking " + std::to_string(adopted.size()) + " installed mod(s).", "ok");
+            } else if (cmd == "add_archive") {
+                auto files = pick_archives_dialog(hwnd);
+                if (!files.empty()) {
+                    int imported = 0;
+                    std::string last_name;
+                    for (const auto& f : files) {
+                        auto rec = manager->import_mod(f, false);
+                        last_name = rec.name;
+                        ++imported;
+                    }
+                    push_state(
+                        imported == 1 ? ("Imported '" + last_name + "' — click OFF to enable.")
+                                      : ("Imported " + std::to_string(imported) + " mods — click OFF to enable."),
+                        "ok"
+                    );
+                }
+            } else if (cmd == "add_folder") {
+                auto folder = pick_folder_dialog(hwnd, L"Select Mod Folder");
+                if (!folder.empty()) {
+                    auto rec = manager->import_mod(folder, false);
+                    push_state("Imported '" + rec.name + "' — click OFF to enable.", "ok");
+                }
+            } else if (cmd == "drop") {
+                ICoreWebView2WebMessageReceivedEventArgs2* args2 = nullptr;
+                if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&args2))) && args2) {
+                    ICoreWebView2ObjectCollectionView* objs = nullptr;
+                    if (SUCCEEDED(args2->get_AdditionalObjects(&objs)) && objs) {
+                        UINT count = 0;
+                        objs->get_Count(&count);
+                        int imported = 0;
+                        std::string last_name;
+                        for (UINT i = 0; i < count; ++i) {
+                            IUnknown* unk = nullptr;
+                            if (SUCCEEDED(objs->GetValueAtIndex(i, &unk)) && unk) {
+                                ICoreWebView2File* wvfile = nullptr;
+                                if (SUCCEEDED(unk->QueryInterface(IID_PPV_ARGS(&wvfile))) && wvfile) {
+                                    LPWSTR path_ptr = nullptr;
+                                    if (SUCCEEDED(wvfile->get_Path(&path_ptr)) && path_ptr) {
+                                        auto rec = manager->import_mod(fs::path(path_ptr), false);
+                                        last_name = rec.name;
+                                        ++imported;
+                                        CoTaskMemFree(path_ptr);
+                                    }
+                                    wvfile->Release();
+                                }
+                                unk->Release();
+                            }
+                        }
+                        objs->Release();
+                        if (imported > 0) {
+                            push_state(
+                                imported == 1 ? ("Imported '" + last_name + "' — click OFF to enable.")
+                                              : ("Imported " + std::to_string(imported) + " dropped mods."),
+                                "ok"
+                            );
+                        }
+                    }
+                    args2->Release();
+                }
+            } else if (cmd == "restore_vanilla") {
+                int n = manager->disable_all_mods();
+                push_state("Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
+            } else if (cmd == "save_preset") {
+                std::string name = req.at("name").get<std::string>();
+                manager->save_preset(name);
+                push_state("Saved preset '" + name + "'.", "ok");
+            } else if (cmd == "apply_preset") {
+                std::string name = req.at("name").get<std::string>();
+                manager->apply_preset(name);
+                push_state("Applied preset '" + name + "'.", "ok");
+            } else if (cmd == "open_game_dir") {
+                ShellExecuteW(hwnd, L"open", game_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (cmd == "launch_game") {
+                // Prefer Steam URI so Steam Overlay & Cloud Saves work; fallback to starter_x64.exe
+                std::wstring uri = L"steam://rungameid/" + utf8_to_wide(steam_app_id);
+                HINSTANCE h = ShellExecuteW(hwnd, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                if (reinterpret_cast<INT_PTR>(h) <= 32) {
+                    fs::path exe = game_dir / L"starter_x64.exe";
+                    ShellExecuteW(hwnd, L"open", exe.c_str(), nullptr, game_dir.c_str(), SW_SHOWNORMAL);
+                }
+                push_state("Launching " + game_title + "...", "ok");
+            }
+        } catch (const gtmf::GameRunningError& ex) {
+            push_state(ex.what(), "error");
+        } catch (const gtmf::FileCollisionError& ex) {
+            push_state(ex.what(), "error");
+        } catch (const std::exception& ex) {
+            push_state(ex.what(), "error");
+        }
+    }
+
+    void resize_webview() {
+        if (!controller || !hwnd) return;
+        RECT rc = {};
+        GetClientRect(hwnd, &rc);
+        controller->put_Bounds(rc);
+    }
+
+    void poll_game_state() {
+        auto running = gtmf::proc::get_running_game_processes();
+        if (running != last_running) {
+            last_running = running;
+            push_state();
+        }
+    }
+};
+
+AppHost* g_host = nullptr;
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    switch (msg) {
+        case WM_SIZE:
+            if (g_host) g_host->resize_webview();
+            return 0;
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+            mmi->ptMinTrackSize.x = 800;
+            mmi->ptMinTrackSize.y = 500;
+            return 0;
+        }
+        case WM_TIMER:
+            if (wparam == kTimerPollGame && g_host) g_host->poll_game_state();
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, kTimerPollGame);
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+}
+
+void enable_dark_titlebar(HWND hwnd) {
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark)))) {
+        DwmSetWindowAttribute(hwnd, 19, &dark, sizeof(dark));
+    }
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    // Optional CLI argument: custom game directory path
+    std::wstring cli_arg;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc >= 2) {
+        cli_arg = argv[1];
+    }
+    if (argv) LocalFree(argv);
+
+    AppHost host;
+    g_host = &host;
+    host.init_paths(cli_arg);
+
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hinst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = CreateSolidBrush(RGB(19, 22, 25));
+    wc.lpszClassName = L"GTMFModManagerWnd";
+    RegisterClassExW(&wc);
+
+    // Compute DPI-scaled centered initial window size (940x640 logical px)
+    UINT dpi = GetDpiForSystem();
+    int w = MulDiv(940, dpi, 96);
+    int h = MulDiv(640, dpi, 96);
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    int x = (sw - w) / 2;
+    int y = (sh - h) / 2;
+
+    host.hwnd = CreateWindowExW(
+        0, wc.lpszClassName, L"Graviteam Tactics \u2014 Mod Manager",
+        WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, hinst, nullptr
+    );
+    enable_dark_titlebar(host.hwnd);
+
+    // Apply game icon if available
+    if (!host.game_dir.empty()) {
+        fs::path ico = host.game_dir / "data" / "common" / "shared" / "icons" / "gtmf.ico";
+        if (fs::is_regular_file(ico)) {
+            HICON hIcon = static_cast<HICON>(LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
+            if (hIcon) {
+                SendMessageW(host.hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
+                SendMessageW(host.hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
+            }
+        }
+    }
+
+    ShowWindow(host.hwnd, show);
+    UpdateWindow(host.hwnd);
+    SetTimer(host.hwnd, kTimerPollGame, 2000, nullptr);
+
+    // Initialize WebView2 with userDataFolder in %LOCALAPPDATA%\GTMF-Mod-Manager\webview2_cache
+    fs::path wv_cache = host.app_data_dir / L"webview2_cache";
+    fs::create_directories(wv_cache);
+
+    auto env_handler = new EnvCompletedHandler([&host](HRESULT res, ICoreWebView2Environment* env) -> HRESULT {
+        if (FAILED(res) || !env) {
+            MessageBoxW(
+                host.hwnd,
+                L"Microsoft Edge WebView2 Runtime is required.\nDownload from https://developer.microsoft.com/en-us/microsoft-edge/webview2/",
+                L"GTMF Mod Manager",
+                MB_OK | MB_ICONERROR
+            );
+            PostQuitMessage(1);
+            return res;
+        }
+        auto ctrl_handler = new CtrlCompletedHandler([&host](HRESULT cres, ICoreWebView2Controller* ctrl) -> HRESULT {
+            if (FAILED(cres) || !ctrl) return cres;
+            host.controller = ctrl;
+            host.controller->AddRef();
+            host.controller->get_CoreWebView2(&host.webview);
+
+            // Set dark default background color so there is zero white flash
+            ICoreWebView2Controller2* ctrl2 = nullptr;
+            if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+                COREWEBVIEW2_COLOR bg = {255, 19, 22, 25};
+                ctrl2->put_DefaultBackgroundColor(bg);
+                ctrl2->Release();
+            }
+
+            // Lock down browser chrome (no context menu / status bar / zoom quirks)
+            ICoreWebView2Settings* settings = nullptr;
+            if (SUCCEEDED(host.webview->get_Settings(&settings)) && settings) {
+                settings->put_AreDefaultContextMenusEnabled(FALSE);
+                settings->put_IsStatusBarEnabled(FALSE);
+                settings->put_IsZoomControlEnabled(FALSE);
+                settings->put_AreDevToolsEnabled(FALSE);
+                settings->Release();
+            }
+
+            EventRegistrationToken tok = {};
+            auto msg_handler = new WebMsgHandler([&host](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                LPWSTR raw = nullptr;
+                if (SUCCEEDED(args->get_WebMessageAsJson(&raw)) && raw) {
+                    std::string utf8 = wide_to_utf8(raw);
+                    CoTaskMemFree(raw);
+                    host.handle_message(utf8, args);
+                }
+                return S_OK;
+            });
+            host.webview->add_WebMessageReceived(msg_handler, &tok);
+            msg_handler->Release();
+
+            host.resize_webview();
+            std::wstring html = utf8_to_wide(load_embedded_html());
+            host.webview->NavigateToString(html.c_str());
+            return S_OK;
+        });
+        env->CreateCoreWebView2Controller(host.hwnd, ctrl_handler);
+        ctrl_handler->Release();
+        return S_OK;
+    });
+
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, wv_cache.c_str(), nullptr, env_handler);
+    env_handler->Release();
+    if (FAILED(hr)) {
+        MessageBoxW(host.hwnd, L"Failed to initialize WebView2.", L"GTMF Mod Manager", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
+    MSG msg = {};
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    if (host.webview) host.webview->Release();
+    if (host.controller) host.controller->Release();
+    CoUninitialize();
+    return static_cast<int>(msg.wParam);
+}
