@@ -676,6 +676,26 @@ int main() {
         std::cout << "  [PASS] Universal Plugin Loader (dbghelp.dll live LoadLibrary, gtmf_plugin_init, Win32 forwarding, auto-cleanup)\n";
     }
 
+    // Test 9: Adopted / desc.addpack legacy version update detection (v1.00 vs GitHub v0.x.y)
+    {
+        // Adopted addon with desc.addpack placeholder "v1.00" must flag GitHub v0.2.1 as an available update
+        CHECK(gtmf::updater::is_untracked_legacy_version("", "v1.00", "Adopted from existing install"));
+        CHECK(gtmf::updater::is_mod_update_available("", "v1.00", "Adopted from existing install", "v0.2.1"));
+        CHECK(gtmf::updater::is_mod_update_available("", "v1.00", "Adopted from existing install", "v0.1.0"));
+        // Manual zip import without gtmf_mod.json (also falls back to desc.addpack "v1.00") must also flag update
+        CHECK(gtmf::updater::is_mod_update_available("", "v1.00", "Zip import", "v0.2.1"));
+        // Manual zip import WITH real gtmf_mod.json semver compares accurately
+        CHECK(!gtmf::updater::is_untracked_legacy_version("", "v0.2.1", "Zip import"));
+        CHECK(!gtmf::updater::is_mod_update_available("", "v0.2.1", "Zip import", "v0.2.1"));
+        CHECK(gtmf::updater::is_mod_update_available("", "v0.2.0", "Zip import", "v0.2.1"));
+        // GitHub-tracked installs compare strictly by installed_tag
+        CHECK(!gtmf::updater::is_untracked_legacy_version("v0.2.1", "v1.00", "GitHub: propst-design/gtmf-tiger2"));
+        CHECK(!gtmf::updater::is_mod_update_available("v0.2.1", "v1.00", "GitHub: propst-design/gtmf-tiger2", "v0.2.1"));
+        CHECK(gtmf::updater::is_mod_update_available("v0.2.0", "v1.00", "GitHub: propst-design/gtmf-tiger2", "v0.2.1"));
+        CHECK(!gtmf::updater::is_mod_update_available("v0.2.1", "v1.00", "GitHub: propst-design/gtmf-tiger2", ""));
+        std::cout << "  [PASS] Adopted & legacy desc.addpack version update detection\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

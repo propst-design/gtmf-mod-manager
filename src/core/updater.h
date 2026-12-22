@@ -42,6 +42,22 @@ struct CatalogModEntry {
 // Semver comparison: returns true strictly when candidate > current.
 bool is_newer_version(const std::string& current, const std::string& candidate);
 
+// Returns true when a tracked mod has no GitHub installed_tag and only carries an untracked
+// adopted or desc.addpack placeholder version (e.g. "v1.00" from Graviteam's integer 100).
+bool is_untracked_legacy_version(
+    const std::string& installed_tag,
+    const std::string& version,
+    const std::string& source_note
+);
+
+// Decides whether a tracked mod should be flagged as having a GitHub update to `latest_tag`.
+bool is_mod_update_available(
+    const std::string& installed_tag,
+    const std::string& version,
+    const std::string& source_note,
+    const std::string& latest_tag
+);
+
 // Computes lowercase 64-char hex SHA-256 of a file using Windows BCrypt.
 std::string sha256_file(const std::filesystem::path& path);
 

@@ -235,6 +235,38 @@ bool is_newer_version(const std::string& current, const std::string& candidate) 
     return cand_v > cur_v;
 }
 
+bool is_untracked_legacy_version(
+    const std::string& installed_tag,
+    const std::string& version,
+    const std::string& source_note
+) {
+    if (!installed_tag.empty()) return false;
+    if (source_note.find("Adopted") != std::string::npos) return true;
+    std::string v = to_lower_ascii(version);
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(v.begin());
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
+    if (v.empty()) return true;
+    // Graviteam desc.addpack default integer version = 100 formats as "v1.00" / "1.00" (not a GitHub semver tag).
+    if (v == "v1.00" || v == "1.00" || v == "v1.0" || v == "1.0") return true;
+    return false;
+}
+
+bool is_mod_update_available(
+    const std::string& installed_tag,
+    const std::string& version,
+    const std::string& source_note,
+    const std::string& latest_tag
+) {
+    if (latest_tag.empty()) return false;
+    if (!installed_tag.empty()) {
+        return is_newer_version(installed_tag, latest_tag);
+    }
+    if (is_untracked_legacy_version(installed_tag, version, source_note)) {
+        return true;
+    }
+    return is_newer_version(version, latest_tag);
+}
+
 std::string sha256_file(const fs::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return {};

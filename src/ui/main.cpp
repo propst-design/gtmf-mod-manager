@@ -273,6 +273,7 @@ struct AppHost {
     PendingGitHubInstall pending_gh_install;
     std::atomic<bool> catalog_loading{false};
     std::atomic<bool> catalog_loaded_once{false};
+    std::atomic<bool> catalog_manual_refresh{false};
     std::atomic<bool> catalog_installing{false};
     std::string catalog_installing_repo;
 
@@ -536,9 +537,11 @@ struct AppHost {
                             (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
                         if (match) {
                             installed = true;
-                            installed_ver = !m.installed_tag.empty() ? m.installed_tag : m.version;
-                            if (!c.latest_tag.empty() &&
-                                (installed_ver.empty() || gtmf::updater::is_newer_version(installed_ver, c.latest_tag))) {
+                            bool untracked = gtmf::updater::is_untracked_legacy_version(m.installed_tag, m.version, m.source_note);
+                            installed_ver = !m.installed_tag.empty()
+                                ? m.installed_tag
+                                : (untracked ? "Local (untracked)" : m.version);
+                            if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c.latest_tag)) {
                                 update_avail = true;
                             }
                             break;
@@ -618,6 +621,7 @@ struct AppHost {
 
             // Check if a newer GitHub release is available for this tracked mod
             bool mod_update_avail = false;
+            bool mod_untracked_ver = false;
             std::string mod_update_tag;
             std::string mod_update_repo = m.source_repo;
             {
@@ -628,8 +632,8 @@ struct AppHost {
                         (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
                     if (match && !c.latest_tag.empty() && !c.asset_url.empty()) {
                         mod_update_repo = c.repo;
-                        std::string cur_ver = !m.installed_tag.empty() ? m.installed_tag : m.version;
-                        if (!cur_ver.empty() && gtmf::updater::is_newer_version(cur_ver, c.latest_tag)) {
+                        mod_untracked_ver = gtmf::updater::is_untracked_legacy_version(m.installed_tag, m.version, m.source_note);
+                        if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c.latest_tag)) {
                             mod_update_avail = true;
                             mod_update_tag = c.latest_tag;
                         }
@@ -638,6 +642,10 @@ struct AppHost {
                 }
             }
 
+            std::string display_ver = !m.installed_tag.empty()
+                ? m.installed_tag
+                : (mod_untracked_ver ? "Local (untracked)" : m.version);
+
             data["mods"].push_back({
                 {"id", m.id},
                 {"name", m.name},
@@ -645,7 +653,7 @@ struct AppHost {
                 {"enabled", m.enabled},
                 {"addon_folder", m.addon_folder},
                 {"authors", m.authors},
-                {"version", !m.installed_tag.empty() ? m.installed_tag : m.version},
+                {"version", display_ver},
                 {"root_files", m.root_files},
                 {"health", manager->check_mod_health(m)},
                 {"load_rank", my_rank},
@@ -731,7 +739,12 @@ struct AppHost {
                 return;
             }
             if (cmd == "fetch_catalog") {
-                start_fetch_catalog(req.value("force", false));
+                bool force = req.value("force", false);
+                if (force) {
+                    catalog_manual_refresh.store(true);
+                    push_state("Checking GitHub releases...", "info");
+                }
+                start_fetch_catalog(force);
                 return;
             }
             if (cmd == "install_github_mod") {
@@ -739,7 +752,8 @@ struct AppHost {
                 return;
             }
             if (cmd == "refresh") {
-                push_state("Refreshed mod state & checking for mod updates...", "info");
+                catalog_manual_refresh.store(true);
+                push_state("Checking for mod updates...", "info");
                 start_fetch_catalog(true);
                 return;
             }
@@ -987,7 +1001,45 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         case kMsgCatalogLoaded:
-            if (g_host) g_host->push_state();
+            if (g_host) {
+                if (g_host->catalog_manual_refresh.exchange(false)) {
+                    int updates = 0;
+                    int errors = 0;
+                    {
+                        std::lock_guard<std::mutex> lk(g_host->catalog_mtx);
+                        for (const auto& c : g_host->catalog_entries) {
+                            if (!c.error.empty()) ++errors;
+                        }
+                        if (g_host->manager) {
+                            for (const auto& m : g_host->manager->mods()) {
+                                for (const auto& c : g_host->catalog_entries) {
+                                    bool match =
+                                        (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
+                                        (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
+                                    if (match && !c.latest_tag.empty() && !c.asset_url.empty()) {
+                                        if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c.latest_tag)) {
+                                            ++updates;
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (updates > 0) {
+                        g_host->push_state(
+                            "Checked GitHub — " + std::to_string(updates) + (updates == 1 ? " mod update available." : " mod updates available."),
+                            "ok"
+                        );
+                    } else if (errors > 0) {
+                        g_host->push_state("Mod list refreshed (some GitHub update checks failed).", "warn");
+                    } else {
+                        g_host->push_state("Mod list refreshed — all tracked mods are up to date.", "ok");
+                    }
+                } else {
+                    g_host->push_state();
+                }
+            }
             return 0;
         case kMsgCatalogInstallDone:
             if (g_host) {
