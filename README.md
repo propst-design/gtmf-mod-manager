@@ -1,5 +1,7 @@
 # Graviteam Tactics — Mod Manager
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A fast, zero-dependency, native Windows mod manager for **Graviteam Tactics: Mius-Front** *(and **Tank Warfare: Tunisia 1943**)*.
 
 Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just drag & drop mods (or install in 1 click from GitHub), toggle them **ON / OFF**, and play.
@@ -29,7 +31,8 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - Reads `desc.addpack` metadata (mod name, author, version) automatically.
   - Generates GRAVITECH3 binary `data/paths.cfgpack` deterministically from an immutable vanilla backup and round-trip verifies the binary before atomic replacement.
   - **Load Order (`▲` / `▼`)** — top-most enabled addon receives highest override priority.
-  - **`.flatdata` (`AZP3`) Conflict Inspector** — scans enabled addons and shows `OVERRIDES` / `OVERRIDDEN` badges (with hover tooltips listing exact shared tables like `ui_params` or `common_res_mod`).
+  - **Automatic 3-Way Table Auto-Merger (`_gtmf_merged`)** — when 2+ enabled addons edit the same GRAVITECH3 binary config table (`ui_params`, `qbattle`, `common_res_mod`, `ammo`, `ostovs`, `div_units_*`, `parts`, `sfx`), automatically performs a 3-way merge against vanilla into a virtual top-priority compatibility patch so multiple custom tank & unit mods work together out of the box (with higher load order winning tie-breaks).
+  - **`.flatdata` (`AZP3`) Conflict Inspector** — shows `AUTO-MERGED`, `OVERRIDES`, or `OVERRIDDEN` badges with hover tooltips listing exact shared tables.
 - **Native DLL & Root-Overlay Mods**
   - Full support for DLL mods like [gtmf-coop](https://github.com/propst-design/gtmf-coop) (`dinput8.dll`), Trench Digging (`winmm.dll`), ReShade, and loose `data/` overrides.
   - **Collision guard** — refuses to silently clobber colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
@@ -83,3 +86,9 @@ build.bat
 `build.bat` automatically fetches the pinned third-party dependencies (`WebView2LoaderStatic.lib`, `nlohmann/json`, `miniz`), compiles **`build\GTMF-Mod-Manager.exe`**, and runs the native C++17 test suite (`build\test_native.exe`).
 
 > **Requirements:** Windows 10/11 x64 (Microsoft Edge WebView2 Runtime is built into Windows 10/11).
+
+---
+
+## License
+
+This project is open source under the [MIT License](LICENSE). Third-party build dependencies (`Microsoft.Web.WebView2`, `nlohmann/json`, `miniz`) remain under their respective licenses. Community tool, not affiliated with Graviteam.
