@@ -172,6 +172,16 @@ std::string load_embedded_html() {
     return std::string(ptr, sz);
 }
 
+std::vector<uint8_t> load_embedded_plugin_loader() {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_PLUGIN_LOADER), RT_RCDATA);
+    if (!res) return {};
+    HGLOBAL hglob = LoadResource(nullptr, res);
+    if (!hglob) return {};
+    DWORD sz = SizeofResource(nullptr, res);
+    const uint8_t* ptr = static_cast<const uint8_t*>(LockResource(hglob));
+    return std::vector<uint8_t>(ptr, ptr + sz);
+}
+
 std::wstring pick_folder_dialog(HWND owner, const wchar_t* title) {
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
@@ -499,7 +509,7 @@ struct AppHost {
         if (it != custom_store_dirs.end() && !it->second.empty()) {
             store = fs::u8path(it->second);
         }
-        manager = std::make_unique<gtmf::ModManager>(game_dir, store);
+        manager = std::make_unique<gtmf::ModManager>(game_dir, store, nullptr, load_embedded_plugin_loader);
         save_config();
     }
 
@@ -564,6 +574,8 @@ struct AppHost {
             {"store_size_bytes", manager ? manager->store_size_bytes() : 0ull},
             {"auto_merge_enabled", manager ? manager->auto_merge_enabled() : true},
             {"merged_tables", manager ? manager->merged_tables() : std::vector<std::string>{}},
+            {"plugin_loader_active", manager ? manager->plugin_loader_active() : false},
+            {"enabled_plugin_count", manager ? manager->enabled_plugin_count() : 0},
             {"running_processes", gtmf::proc::get_running_game_processes()},
             {"mods", json::array()},
             {"unmanaged", json::array()},

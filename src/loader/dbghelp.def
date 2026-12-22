@@ -1,0 +1,14 @@
+LIBRARY dbghelp
+EXPORTS
+    MiniDumpWriteDump
+    SymFromAddr
+    SymSetOptions
+    StackWalk64
+    SymInitialize
+    SymFunctionTableAccess64
+    SymGetLineFromAddr64
+    SymGetModuleBase64
+    SymCleanup
+    SymGetSymFromAddr64
+    UnDecorateSymbolName
+    gtmf_plugin_loader_version

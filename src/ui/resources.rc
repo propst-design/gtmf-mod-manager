@@ -2,3 +2,4 @@
 
 IDI_APP_ICON ICON "app.ico"
 IDR_HTML_UI RCDATA "index.html"
+IDR_PLUGIN_LOADER RCDATA "..\\..\\build\\dbghelp.dll"

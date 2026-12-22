@@ -589,6 +589,93 @@ int main() {
         std::cout << "  [PASS] 3-Way AZCF Auto-Merger (two vehicle mods merged, priority tie-breaks, clean toggle/cleanup)\n";
     }
 
+    // Test 8: Universal Plugin Loader (dbghelp.dll) auto-deploy, LIVE LoadLibrary + gtmf_plugin_init, and auto-cleanup
+    {
+        fs::path built_loader = fs::current_path() / "build/dbghelp.dll";
+        fs::path dummy_dll = fs::current_path() / "build/tests/dummy_plugin.dll";
+        CHECK(fs::is_regular_file(built_loader));
+        CHECK(fs::is_regular_file(dummy_dll));
+        auto loader_bytes = read_bytes(built_loader);
+        auto dummy_bytes = read_bytes(dummy_dll);
+
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            [&]() { return loader_bytes; }
+        );
+
+        // Package dummy_plugin.dll with gtmf_mod.json kind="plugin"
+        fs::path p1_zip = ws.root / "dummy_plugin_mod.zip";
+        std::string mf1 = R"({"id":"dummy_plugin","name":"Dummy Gameplay Plugin","author":"Test","version":"v1.0.0","kind":"plugin"})";
+        write_zip(p1_zip, {
+            {"gtmf_mod.json", std::vector<uint8_t>(mf1.begin(), mf1.end())},
+            {"dummy_plugin.dll", dummy_bytes},
+            {"dummy_plugin.ini", {'[', 'o', 'p', 't', ']', '\n', 'x', '=', '1', '\n'}},
+        });
+
+        // Package a second .asi plugin (auto-detected as kind="plugin" even without gtmf_mod.json!)
+        fs::path p2_zip = ws.root / "camera_tweak.zip";
+        write_zip(p2_zip, {
+            {"camera_tweak.asi", {'N', 'O', 'P', 'E'}},
+        });
+
+        auto r1 = mm.import_mod(p1_zip, false);
+        auto r2 = mm.import_mod(p2_zip, false);
+        CHECK(r1.kind == "plugin" && r2.kind == "plugin");
+        CHECK(!fs::exists(gd / "dbghelp.dll")); // Standby until enabled!
+        CHECK(!mm.plugin_loader_active());
+
+        // Enable Plugin 1 -> dbghelp.dll auto-deployed!
+        mm.enable_mod(r1.id);
+        CHECK(mm.plugin_loader_active());
+        CHECK(mm.enabled_plugin_count() == 1);
+        CHECK(fs::is_regular_file(gd / "dbghelp.dll"));
+        CHECK(fs::is_regular_file(gd / "gtmf_plugins/dummy_plugin/dummy_plugin.dll"));
+        CHECK(mm.check_mod_health(mm.get_mod(r1.id)) == "ok");
+
+        // LIVE test: load our real compiled dbghelp.dll -> verify it loads dummy_plugin.dll, invokes gtmf_plugin_init, and logs!
+        HMODULE hLoader = LoadLibraryW((gd / "dbghelp.dll").c_str());
+        CHECK(hLoader != nullptr);
+        using FnVer = const char*(__cdecl*)();
+        auto fn_ver = reinterpret_cast<FnVer>(GetProcAddress(hLoader, "gtmf_plugin_loader_version"));
+        CHECK(fn_ver != nullptr && std::string(fn_ver()) == kAppVersion);
+
+        // Wait up to 3s for background loader thread to invoke dummy_plugin's gtmf_plugin_init
+        fs::path marker = gd / "gtmf_plugins/dummy_plugin/init_ok.txt";
+        for (int i = 0; i < 60 && !fs::is_regular_file(marker); ++i) Sleep(50);
+        CHECK(fs::is_regular_file(marker));
+        CHECK(read_text(marker) == std::string("OK:") + kAppVersion);
+        CHECK(fs::is_regular_file(gd / "gtmf_plugins/loader.log"));
+        CHECK(read_text(gd / "gtmf_plugins/loader.log").find("Hello from dummy_plugin") != std::string::npos);
+
+        // Verify forwarded Win32 dbghelp.dll export works cleanly
+        using FnSymSetOptions = DWORD(WINAPI*)(DWORD);
+        auto fn_sym = reinterpret_cast<FnSymSetOptions>(GetProcAddress(hLoader, "SymSetOptions"));
+        CHECK(fn_sym != nullptr);
+        (void)fn_sym(0);
+
+        // Unload both dummy_plugin and dbghelp before cleanup test
+        if (HMODULE hPlug = GetModuleHandleW(L"dummy_plugin.dll")) FreeLibrary(hPlug);
+        FreeLibrary(hLoader);
+        // Remove marker written by dummy_plugin so pruning check is clean
+        std::error_code ec;
+        fs::remove(marker, ec);
+
+        // Disable Plugin 1 -> dbghelp.dll auto-removed and gtmf_plugins/ cleaned!
+        mm.disable_mod(r1.id);
+        CHECK(!mm.plugin_loader_active());
+        CHECK(!fs::exists(gd / "dbghelp.dll"));
+        CHECK(!fs::exists(gd / "gtmf_plugins"));
+
+        std::cout << "  [PASS] Universal Plugin Loader (dbghelp.dll live LoadLibrary, gtmf_plugin_init, Win32 forwarding, auto-cleanup)\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

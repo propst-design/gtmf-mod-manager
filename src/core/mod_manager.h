@@ -72,11 +72,13 @@ struct StoreMigrationResult {
 class ModManager {
 public:
     using ProcessChecker = std::function<std::vector<std::string>()>;
+    using LoaderBytesProvider = std::function<std::vector<uint8_t>()>;
 
     ModManager(
         const std::filesystem::path& game_dir,
         const std::filesystem::path& store_dir,
-        ProcessChecker proc_checker = nullptr
+        ProcessChecker proc_checker = nullptr,
+        LoaderBytesProvider loader_provider = nullptr
     );
 
     const std::filesystem::path& game_dir() const { return game_dir_; }
@@ -130,6 +132,10 @@ public:
     void set_auto_merge_enabled(bool enabled);
     std::vector<std::string> merged_tables() const;
 
+    // Universal Plugin Loader (dbghelp.dll -> gtmf_plugins/) status
+    bool plugin_loader_active() const;
+    int enabled_plugin_count() const;
+
     // Storage & migration helpers
     uint64_t store_size_bytes() const;
     StoreMigrationResult migrate_store(const std::filesystem::path& new_store_dir);
@@ -141,12 +147,17 @@ private:
     std::filesystem::path store_dir_;
     std::filesystem::path state_path_;
     ProcessChecker proc_checker_;
+    LoaderBytesProvider loader_provider_;
 
     std::vector<ModRecord> mods_;
     std::vector<PresetRecord> presets_;
     bool auto_merge_enabled_ = true;
+    bool plugin_loader_deployed_ = false;
+    bool plugin_loader_backed_up_existing_ = false;
 
     ModRecord& get_mod_mut(const std::string& mod_id);
+    bool has_enabled_plugin_files() const;
+    void sync_plugin_loader();
     bool find_vanilla_config(
         const std::vector<std::pair<std::string, uint32_t>>& vanilla_rows,
         const std::string& name,

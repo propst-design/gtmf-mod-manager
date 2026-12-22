@@ -295,6 +295,7 @@ struct ModManifestMeta {
     std::string name;
     std::string author;
     std::string version;
+    std::string kind;
     std::string addon_folder;
 };
 
@@ -313,6 +314,7 @@ ModManifestMeta read_mod_manifest(const fs::path& dir) {
         if (j.contains("author") && j["author"].is_string()) meta.author = j["author"].get<std::string>();
         else if (j.contains("authors") && j["authors"].is_string()) meta.author = j["authors"].get<std::string>();
         meta.version = j.value("version", "");
+        meta.kind = to_lower(j.value("kind", ""));
         meta.addon_folder = j.value("addon_folder", "");
     } catch (...) {
         // Malformed manifest is non-fatal; fall back to desc.addpack / filename
@@ -451,10 +453,29 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
         }
         if (!any_valid) {
             throw ModManagerError(
-                "Could not find Graviteam mod files (desc.addpack, .flatdata, .dll, or data/ overrides) in the selected package."
+                "Could not find Graviteam mod files (desc.addpack, .flatdata, .dll, .asi, or data/ overrides) in the selected package."
             );
         }
-        res.kind = "dll";
+        // Detect universal plugin mods:
+        //   1) gtmf_mod.json explicitly declares "kind": "plugin"
+        //   2) files live under gtmf_plugins/
+        //   3) contains .asi file(s) without a known root proxy DLL
+        bool has_proxy_dll = false;
+        bool has_asi = false;
+        bool all_under_plugins = true;
+        for (const auto& [rel, _] : res.root_files_map) {
+            std::string low = to_lower(rel);
+            if (low.rfind("gtmf_plugins/", 0) != 0) all_under_plugins = false;
+            if (has_extension_in(low, {".asi"})) has_asi = true;
+            for (const auto& proxy : kKnownProxyDlls) {
+                if (low == proxy) has_proxy_dll = true;
+            }
+        }
+        if (manifest.kind == "plugin" || all_under_plugins || (has_asi && !has_proxy_dll)) {
+            res.kind = "plugin";
+        } else {
+            res.kind = "dll";
+        }
     } else {
         throw ModManagerError("Selected archive or folder is empty.");
     }
@@ -475,6 +496,20 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
     res.version = meta.version;
     res.suggested_id = slugify(!res.addon_src.empty() ? res.addon_folder_hint : display, "mod");
     apply_manifest(res);
+
+    // Normalize plugin files into gtmf_plugins/<suggested_id>/... if not already placed under gtmf_plugins/
+    if (res.kind == "plugin") {
+        std::unordered_map<std::string, fs::path> normalized;
+        for (const auto& [rel, abs_p] : res.root_files_map) {
+            std::string low = to_lower(rel);
+            if (low.rfind("gtmf_plugins/", 0) == 0) {
+                normalized[rel] = abs_p;
+            } else {
+                normalized["gtmf_plugins/" + res.suggested_id + "/" + rel] = abs_p;
+            }
+        }
+        res.root_files_map = std::move(normalized);
+    }
     return res;
 }
 
@@ -518,11 +553,17 @@ ModRecord mod_from_json(const json& j) {
 
 } // namespace
 
-ModManager::ModManager(const fs::path& game_dir, const fs::path& store_dir, ProcessChecker proc_checker)
+ModManager::ModManager(
+    const fs::path& game_dir,
+    const fs::path& store_dir,
+    ProcessChecker proc_checker,
+    LoaderBytesProvider loader_provider
+)
     : game_dir_(fs::weakly_canonical(game_dir)),
       store_dir_(fs::weakly_canonical(store_dir)),
       state_path_(store_dir_ / "state.json"),
-      proc_checker_(proc_checker ? std::move(proc_checker) : ProcessChecker(proc::get_running_game_processes)) {
+      proc_checker_(proc_checker ? std::move(proc_checker) : ProcessChecker(proc::get_running_game_processes)),
+      loader_provider_(std::move(loader_provider)) {
     validate_game_dir();
     ensure_store_dirs();
     load_state();
@@ -609,6 +650,8 @@ void ModManager::load_state() {
             }
         }
         auto_merge_enabled_ = j.value("auto_merge_enabled", true);
+        plugin_loader_deployed_ = j.value("plugin_loader_deployed", false);
+        plugin_loader_backed_up_existing_ = j.value("plugin_loader_backed_up_existing", false);
     } catch (const std::exception& ex) {
         throw ModManagerError("Failed to read state.json: " + std::string(ex.what()));
     }
@@ -625,6 +668,8 @@ void ModManager::save_state() const {
         {"schema_version", 2},
         {"updated_at", now_iso()},
         {"auto_merge_enabled", auto_merge_enabled_},
+        {"plugin_loader_deployed", plugin_loader_deployed_},
+        {"plugin_loader_backed_up_existing", plugin_loader_backed_up_existing_},
         {"mods", j_mods},
         {"presets", j_presets},
     };
@@ -684,10 +729,13 @@ std::string ModManager::check_mod_health(const ModRecord& mod) const {
         if (!found) return "not_in_paths";
     }
 
-    if (mod.kind == "dll" || mod.kind == "hybrid") {
+    if (mod.kind == "dll" || mod.kind == "plugin" || mod.kind == "hybrid") {
         const auto& expected = mod.deployed_root_files.empty() ? mod.root_files : mod.deployed_root_files;
         for (const auto& rel : expected) {
             if (!fs::is_regular_file(game_dir_ / fs::u8path(rel), ec)) return "missing_files";
+        }
+        if (mod.kind == "plugin" && !fs::is_regular_file(game_dir_ / "dbghelp.dll", ec)) {
+            return "missing_files";
         }
     }
 
@@ -1176,7 +1224,7 @@ ModRecord ModManager::enable_mod(const std::string& mod_id) {
     }
 
     std::vector<std::string> files_to_deploy;
-    if (mod.kind == "dll" || mod.kind == "hybrid") {
+    if (mod.kind == "dll" || mod.kind == "plugin" || mod.kind == "hybrid") {
         files_to_deploy = iter_files_rel(stage / "root");
         check_root_collisions(mod.id, files_to_deploy);
     }
@@ -1232,6 +1280,7 @@ ModRecord ModManager::enable_mod(const std::string& mod_id) {
         if (mod.kind == "addon" || mod.kind == "hybrid") {
             rebuild_paths_cfgpack();
         }
+        sync_plugin_loader();
         save_state();
         return mod;
     } catch (...) {
@@ -1263,7 +1312,7 @@ ModRecord ModManager::disable_mod(const std::string& mod_id) {
     fs::path stage = mod_stage_dir(mod.id);
     std::error_code ec;
 
-    if (mod.kind == "dll" || mod.kind == "hybrid") {
+    if (mod.kind == "dll" || mod.kind == "plugin" || mod.kind == "hybrid") {
         fs::path root_stage = stage / "root";
         auto files = mod.deployed_root_files.empty() ? mod.root_files : mod.deployed_root_files;
         std::unordered_set<std::string> backed_set(mod.backed_up_vanilla_files.begin(), mod.backed_up_vanilla_files.end());
@@ -1303,6 +1352,7 @@ ModRecord ModManager::disable_mod(const std::string& mod_id) {
     if (mod.kind == "addon" || mod.kind == "hybrid") {
         rebuild_paths_cfgpack();
     }
+    sync_plugin_loader();
     save_state();
     return mod;
 }
@@ -1358,9 +1408,98 @@ int ModManager::disable_all_mods() {
         disable_mod(id);
         ++count;
     }
-    // Always restore clean vanilla paths.cfgpack even if no addons were tracked
+    // Always restore clean vanilla paths.cfgpack and remove managed plugin loader
     rebuild_paths_cfgpack();
+    sync_plugin_loader();
+    save_state();
     return count;
+}
+
+bool ModManager::has_enabled_plugin_files() const {
+    for (const auto& m : mods_) {
+        if (!m.enabled) continue;
+        if (m.kind == "plugin") return true;
+        for (const auto& rel : m.deployed_root_files) {
+            if (to_lower(rel).rfind("gtmf_plugins/", 0) == 0) return true;
+        }
+    }
+    return false;
+}
+
+int ModManager::enabled_plugin_count() const {
+    int count = 0;
+    for (const auto& m : mods_) {
+        if (!m.enabled) continue;
+        if (m.kind == "plugin") {
+            ++count;
+        } else {
+            for (const auto& rel : m.deployed_root_files) {
+                if (to_lower(rel).rfind("gtmf_plugins/", 0) == 0) {
+                    ++count;
+                    break;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+bool ModManager::plugin_loader_active() const {
+    std::error_code ec;
+    return plugin_loader_deployed_ && fs::is_regular_file(game_dir_ / "dbghelp.dll", ec);
+}
+
+void ModManager::sync_plugin_loader() {
+    fs::path loader_dst = game_dir_ / "dbghelp.dll";
+    fs::path loader_backup = vanilla_files_dir() / "dbghelp.dll";
+    std::error_code ec;
+
+    if (has_enabled_plugin_files()) {
+        // Ensure no enabled user DLL mod owns dbghelp.dll
+        for (const auto& m : mods_) {
+            if (!m.enabled) continue;
+            for (const auto& rel : m.deployed_root_files) {
+                if (to_lower(rel) == "dbghelp.dll") {
+                    throw FileCollisionError(
+                        "Cannot deploy Universal Plugin Loader (dbghelp.dll): already owned by enabled mod '" + m.name + "'."
+                    );
+                }
+            }
+        }
+
+        std::vector<uint8_t> bytes;
+        if (loader_provider_) {
+            bytes = loader_provider_();
+        }
+        if (bytes.empty()) {
+            throw ModManagerError("Embedded Universal Plugin Loader (dbghelp.dll) is unavailable in this build.");
+        }
+
+        // Back up any pre-existing third-party dbghelp.dll if not already deployed by us
+        if (!plugin_loader_deployed_ && fs::is_regular_file(loader_dst, ec) && !fs::exists(loader_backup, ec)) {
+            fs::create_directories(loader_backup.parent_path(), ec);
+            fs::copy_file(loader_dst, loader_backup, fs::copy_options::overwrite_existing, ec);
+            plugin_loader_backed_up_existing_ = true;
+        }
+
+        atomic_write_bytes(loader_dst, bytes);
+        fs::create_directories(game_dir_ / "gtmf_plugins", ec);
+        plugin_loader_deployed_ = true;
+    } else if (plugin_loader_deployed_) {
+        if (plugin_loader_backed_up_existing_ && fs::is_regular_file(loader_backup, ec)) {
+            fs::copy_file(loader_backup, loader_dst, fs::copy_options::overwrite_existing, ec);
+            fs::remove(loader_backup, ec);
+        } else if (fs::is_regular_file(loader_dst, ec)) {
+            fs::remove(loader_dst, ec);
+        }
+        // Clean up loader.log and empty gtmf_plugins/ directory
+        fs::remove(game_dir_ / "gtmf_plugins" / "loader.log", ec);
+        if (fs::is_directory(game_dir_ / "gtmf_plugins", ec) && fs::is_empty(game_dir_ / "gtmf_plugins", ec)) {
+            fs::remove(game_dir_ / "gtmf_plugins", ec);
+        }
+        plugin_loader_deployed_ = false;
+        plugin_loader_backed_up_existing_ = false;
+    }
 }
 
 void ModManager::save_preset(const std::string& name) {

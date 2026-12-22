@@ -75,7 +75,37 @@ my_tank_mod.gt3ext
 
 ---
 
-### 2. Native DLL / Root-Overlay Mod (Code Hooks, Co-op, ReShade, Loose Overrides)
+### 2. Universal Plugin Mod (`gtmf_plugins/` — Recommended for New Code Mods!)
+
+No proxy-DLL boilerplate needed! Compile a normal x64 `.dll` (or `.asi`), include **`sdk/gtmf_plugin_api.h`**, and declare `"kind": "plugin"` in `gtmf_mod.json` (or put files under `gtmf_plugins/<your_mod>/`):
+
+```text
+my_plugin_mod.zip
+├── gtmf_mod.json                ("kind": "plugin")
+├── my_plugin.dll                (normal DLL — exports optional gtmf_plugin_init)
+└── my_plugin.ini                (optional user config — preserved across OFF/ON toggles!)
+```
+
+Example `gtmf_mod.json`:
+
+```json
+{
+  "id": "my_plugin",
+  "name": "My Gameplay Plugin",
+  "author": "YourName",
+  "version": "v1.0.0",
+  "kind": "plugin"
+}
+```
+
+**What the manager does automatically:**
+- Deploys your files cleanly into `gtmf_plugins/<id>/` so unlimited plugins can run side-by-side with zero DLL slot collisions.
+- Automatically deploys the built-in `dbghelp.dll` Universal Plugin Loader (zero engine hooks, zero conflict with `dinput8.dll` / `winmm.dll`) whenever 1+ plugin mods are enabled, and removes it cleanly when all plugin mods are disabled.
+- Logs loaded plugins and errors to `gtmf_plugins/loader.log`, and plugins can attach to `gtmf_try_get_coop_api()` from `sdk/gtmf_plugin_api.h` when Co-op is enabled.
+
+---
+
+### 3. Legacy Native Proxy-DLL / Root-Overlay Mod (Co-op, ReShade, Loose Overrides)
 
 Put your runtime files directly at the top level of your `.zip` (or inside one wrapper folder):
 

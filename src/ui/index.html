@@ -222,6 +222,7 @@
   }
   .badge.addon  { background: #1a2c3d; color: #7cbdf6; }
   .badge.dll    { background: #332716; color: #ebb963; }
+  .badge.plugin { background: #163036; color: #6de0ec; }
   .badge.hybrid { background: #292038; color: #c49ff5; }
   .badge.rank   { background: #1c262e; color: #8cb5d6; font-family: Consolas, monospace; }
   .badge.warn   { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid #59441e; cursor: help; }
@@ -465,6 +466,16 @@
       </div>
     </div>
 
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
+        <span id="setPluginStatus" style="font-family:Consolas,monospace;color:var(--dim)">Standby</span>
+      </div>
+      <div class="settings-hint" style="margin-bottom:0">
+        Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
+      </div>
+    </div>
+
     <div class="modal-actions">
       <button class="btn primary" id="btnCatalogClose">Done</button>
     </div>
@@ -518,6 +529,16 @@
       </div>
     </div>
 
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
+        <span id="setPluginStatus" style="font-family:Consolas,monospace;color:var(--dim)">Standby</span>
+      </div>
+      <div class="settings-hint" style="margin-bottom:0">
+        Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
+      </div>
+    </div>
+
     <div class="modal-actions">
       <button class="btn primary" id="btnSettingsClose">Done</button>
     </div>
@@ -540,6 +561,16 @@
       </div>
       <div class="settings-btns">
         <button class="btn sm" id="btnToggleAutoMerge">Auto-Merge: ON</button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
+        <span id="setPluginStatus" style="font-family:Consolas,monospace;color:var(--dim)">Standby</span>
+      </div>
+      <div class="settings-hint" style="margin-bottom:0">
+        Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
       </div>
     </div>
 
@@ -680,6 +711,16 @@ function render() {
     ? (mt.length > 0 ? `${mt.length} table(s) merged` : "Active (no overlaps)")
     : "Disabled";
   amStat.style.color = amOn ? "var(--on-fg)" : "var(--dim)";
+
+  const plStat = document.getElementById("setPluginStatus");
+  const plCount = state.enabled_plugin_count || 0;
+  if (state.plugin_loader_active) {
+    plStat.textContent = `Active (${plCount} plugin${plCount === 1 ? "" : "s"})`;
+    plStat.style.color = "var(--on-fg)";
+  } else {
+    plStat.textContent = "Standby (auto-deploys when needed)";
+    plStat.style.color = "var(--dim)";
+  }
   const ubanner = document.getElementById("updateBanner");
   const ubtn = document.getElementById("btnApplyUpdate");
   if (state.update && state.update.available) {
@@ -738,7 +779,7 @@ function render() {
   state.mods.forEach((m, idx) => {
     const outOfSync = m.enabled && m.health !== "ok";
     const cardCls = "mod-card" + (outOfSync ? " warning" : m.enabled ? " enabled" : "");
-    const kindCls = m.kind === "dll" ? "dll" : m.kind === "hybrid" ? "hybrid" : "addon";
+    const kindCls = m.kind === "dll" ? "dll" : m.kind === "plugin" ? "plugin" : m.kind === "hybrid" ? "hybrid" : "addon";
 
     let badges = `<span class="badge ${kindCls}">${escapeHtml(m.kind.toUpperCase())}</span>`;
     if (m.load_rank > 0) {
@@ -829,7 +870,7 @@ function renderCatalog(locked) {
 
   let html = "";
   for (const c of cat.entries) {
-    const kindCls = c.kind === "dll" ? "dll" : c.kind === "hybrid" ? "hybrid" : "addon";
+    const kindCls = c.kind === "dll" ? "dll" : c.kind === "plugin" ? "plugin" : c.kind === "hybrid" ? "hybrid" : "addon";
     const isBusyThis = cat.installing && cat.installing_repo.toLowerCase() === c.repo.toLowerCase();
     const disabledAll = locked || cat.installing || !c.has_asset || !state.game_dir;
 

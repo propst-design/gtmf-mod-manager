@@ -33,6 +33,9 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - **Load Order (`▲` / `▼`)** — top-most enabled addon receives highest override priority.
   - **Automatic 3-Way Table Auto-Merger (`_gtmf_merged`)** — when 2+ enabled addons edit the same GRAVITECH3 binary config table (`ui_params`, `qbattle`, `common_res_mod`, `ammo`, `ostovs`, `div_units_*`, `parts`, `sfx`), automatically performs a 3-way merge against vanilla into a virtual top-priority compatibility patch so multiple custom tank & unit mods work together out of the box (with higher load order winning tie-breaks).
   - **`.flatdata` (`AZP3`) Conflict Inspector** — shows `AUTO-MERGED`, `OVERRIDES`, or `OVERRIDDEN` badges with hover tooltips listing exact shared tables.
+- **Universal Plugin Loader (`gtmf_plugins/` + `sdk/gtmf_plugin_api.h`)**
+  - Run unlimited native code/plugin mods (`PLUGIN` badge) simultaneously with zero proxy-DLL slot collisions.
+  - Automatically deploys an embedded, engine-hook-free `dbghelp.dll` loader whenever any plugin mod is enabled, and removes it automatically when none are active (100% compatible alongside `gtmf-coop` and `gtmf-trench-dig`).
 - **Native DLL & Root-Overlay Mods**
   - Full support for DLL mods like [gtmf-coop](https://github.com/propst-design/gtmf-coop) (`dinput8.dll`), Trench Digging (`winmm.dll`), ReShade, and loose `data/` overrides.
   - **Collision guard** — refuses to silently clobber colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
