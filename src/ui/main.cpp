@@ -6,6 +6,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 
 #include "../core/mod_manager.h"
@@ -500,16 +501,6 @@ struct AppHost {
         }
         manager = std::make_unique<gtmf::ModManager>(game_dir, store);
         save_config();
-
-        // Reuse game's icon on the native window if present
-        fs::path ico = game_dir / "data" / "common" / "shared" / "icons" / "gtmf.ico";
-        if (hwnd && fs::is_regular_file(ico)) {
-            HICON hIcon = static_cast<HICON>(LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
-            if (hIcon) {
-                SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
-                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
-            }
-        }
     }
 
     json build_state_json() {
@@ -610,6 +601,28 @@ struct AppHost {
                 }
             }
 
+            // Check if a newer GitHub release is available for this tracked mod
+            bool mod_update_avail = false;
+            std::string mod_update_tag;
+            std::string mod_update_repo = m.source_repo;
+            {
+                std::lock_guard<std::mutex> lk(catalog_mtx);
+                for (const auto& c : catalog_entries) {
+                    bool match =
+                        (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
+                        (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
+                    if (match && !c.latest_tag.empty() && !c.asset_url.empty()) {
+                        mod_update_repo = c.repo;
+                        std::string cur_ver = !m.installed_tag.empty() ? m.installed_tag : m.version;
+                        if (!cur_ver.empty() && gtmf::updater::is_newer_version(cur_ver, c.latest_tag)) {
+                            mod_update_avail = true;
+                            mod_update_tag = c.latest_tag;
+                        }
+                        break;
+                    }
+                }
+            }
+
             data["mods"].push_back({
                 {"id", m.id},
                 {"name", m.name},
@@ -617,11 +630,14 @@ struct AppHost {
                 {"enabled", m.enabled},
                 {"addon_folder", m.addon_folder},
                 {"authors", m.authors},
-                {"version", m.version},
+                {"version", !m.installed_tag.empty() ? m.installed_tag : m.version},
                 {"root_files", m.root_files},
                 {"health", manager->check_mod_health(m)},
                 {"load_rank", my_rank},
                 {"conflicts", c_arr},
+                {"update_available", mod_update_avail},
+                {"update_tag", mod_update_tag},
+                {"update_repo", mod_update_repo},
             });
         }
 
@@ -666,6 +682,9 @@ struct AppHost {
             if (cmd == "init") {
                 push_state(manager ? "Ready. Game installation verified." : "Select your Graviteam Tactics folder to get started.", "info");
                 start_update_check(false);
+                if (manager && !manager->mods().empty()) {
+                    start_fetch_catalog(false);
+                }
                 return;
             }
             if (cmd == "check_update") {
@@ -705,7 +724,8 @@ struct AppHost {
                 return;
             }
             if (cmd == "refresh") {
-                push_state("Refreshed mod state.", "info");
+                push_state("Refreshed mod state & checking for mod updates...", "info");
+                start_fetch_catalog(true);
                 return;
             }
             if (cmd == "pick_game_dir") {
@@ -985,6 +1005,7 @@ void enable_dark_titlebar(HWND hwnd) {
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetCurrentProcessExplicitAppUserModelID(L"PropstDesign.GTMFModManager");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     gtmf::updater::cleanup_old_binary(get_exe_path());
 
@@ -1001,10 +1022,17 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
     g_host = &host;
     host.init_paths(cli_arg);
 
+    HICON hIconBig = static_cast<HICON>(LoadImageW(hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    HICON hIconSmall = static_cast<HICON>(LoadImageW(hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hinst;
+    wc.hIcon = hIconBig;
+    wc.hIconSm = hIconSmall;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(RGB(19, 22, 25));
     wc.lpszClassName = L"GTMFModManagerWnd";
@@ -1020,22 +1048,10 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
     int y = (sh - h) / 2;
 
     host.hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"Graviteam Tactics \u2014 Mod Manager",
+        0, wc.lpszClassName, L"GTMF Mod Manager",
         WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, hinst, nullptr
     );
     enable_dark_titlebar(host.hwnd);
-
-    // Apply game icon if available
-    if (!host.game_dir.empty()) {
-        fs::path ico = host.game_dir / "data" / "common" / "shared" / "icons" / "gtmf.ico";
-        if (fs::is_regular_file(ico)) {
-            HICON hIcon = static_cast<HICON>(LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
-            if (hIcon) {
-                SendMessageW(host.hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
-                SendMessageW(host.hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
-            }
-        }
-    }
 
     ShowWindow(host.hwnd, show);
     UpdateWindow(host.hwnd);
