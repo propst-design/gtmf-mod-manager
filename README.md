@@ -11,7 +11,7 @@ Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Jus
 1. Download **`GTMF-Mod-Manager.exe`** from the [Releases](../../releases/latest) page.
 2. Put it anywhere you like (Desktop, Downloads, or your game folder) and double-click it.
    - Automatically locates your Steam installation via Registry & `libraryfolders.vdf` (or click the path in the header to pick any folder).
-   - Stores staged mods and vanilla backups cleanly in `%LOCALAPPDATA%\GTMF-Mod-Manager\` (create an empty `portable.flag` beside the `.exe` for portable mode).
+   - Stores staged mods and vanilla backups cleanly in `%LOCALAPPDATA%\GTMF-Mod-Manager\` — or click **Settings** to move your Mod Storage folder to another drive (e.g. `D:` / `E:`). *(Create an empty `portable.flag` beside the `.exe` for portable mode.)*
 3. Already have custom mods installed? Click **Track Installed** in the top banner to adopt them in one click.
 4. Drag & drop `.gt3ext`, `.gt2extension`, `.zip`, or unpacked mod folders anywhere onto the window — then flip **ON / OFF** and click **PLAY**.
 
@@ -19,6 +19,9 @@ Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Jus
 
 ## What It Supports
 
+- **1-Click GitHub Mod Installer & Updater (`Get Mods`)**
+  - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
+  - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
 - **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
   - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip`, or unpacked addon folders.
   - Reads `desc.addpack` metadata (mod name, author, version) automatically.
@@ -32,11 +35,38 @@ Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Jus
 - **Presets & 1-Click Restore Vanilla**
   - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click.
   - Click **Vanilla** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
+- **Settings & Custom Mod Storage**
+  - Click **Settings** to inspect disk usage, open folders, or safely move your Mod Storage / Staging folder across drives (`C:` -> `D:`/`E:`) with verified copy-and-verify migration.
 - **Safety First**
   - Blocks mod changes while `starter_x64.exe` or `gtmf_coop_bridge.exe` is running.
   - Official Graviteam DLCs (`op_victory`, `stal_donets`, `ma_op_moduler`, etc.) and vanilla game binaries are protected and never deleted.
   - Launches through Steam (`steam://rungameid/312980`) so Steam Overlay and Cloud Saves work normally.
   - **Built-in SHA-256 verified auto-updater** — checks GitHub Releases asynchronously on startup (fails silently offline), shows a 1-click **Update & Restart** banner when a new release is out, verifies `SHA256SUMS.txt` via Windows BCrypt before swapping, and never touches your mod store.
+
+---
+
+## For Mod Makers: Packaging Your Mod
+
+Because Mius-Front has no rigid mod standard, **GTMF Mod Manager** auto-detects all 3 packaging layouts out of the box when a player drags and drops your `.zip`, `.gt3ext`, `.gt2extension`, or folder onto the window:
+
+1. **Engine Addon Mod:** `.gt3ext` / `.gt2extension` (`core/desc.addpack` + `core/shared/...`) **or** a `.zip` with `desc.addpack` / `shared/packed_data/*.flatdata` at the root.
+2. **Native DLL / Root Mod:** `.zip` containing `.dll`, `.exe`, `.ini`, or loose `data/...` overrides at the root.
+3. **Hybrid Mod:** `.zip` shaped like the game root (`data/addons/<your_mod>/...` + root `.dll`/`.ini`).
+
+You can also drop an optional **`gtmf_mod.json`** at the root of your zip to set clean metadata (automatically stripped before deploying to the game folder):
+
+```json
+{
+  "id": "my_mod",
+  "name": "My Awesome Mod",
+  "author": "YourName",
+  "version": "v1.0.0"
+}
+```
+
+> **Rule of thumb:** Never ship a modified `data/paths.cfgpack` — the manager generates and verifies it automatically for every player's enabled load order.
+>
+> See the full copy-paste templates & checklist in **[docs/MOD_PACKAGING.md](docs/MOD_PACKAGING.md)**.
 
 ---
 

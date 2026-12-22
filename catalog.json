@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "mods": [
+    {
+      "id": "gtmf_coop",
+      "repo": "propst-design/gtmf-coop",
+      "name": "GTMF 2-Player Co-op Mod",
+      "kind": "dll",
+      "author": "propst-design",
+      "description": "Deterministic 2-player lockstep Co-op (Campaign & Quick Battle) with F6 in-game menu and diegetic tactical markers."
+    },
+    {
+      "id": "gtmf_trench_dig",
+      "repo": "propst-design/gtmf-trench-dig",
+      "name": "GTMF Trench Digging Mod",
+      "kind": "dll",
+      "author": "propst-design",
+      "description": "Mid-battle 2-stage infantry trench digging (hasty foxholes to full prepared trenches) for Single-Player & Co-op."
+    },
+    {
+      "id": "tiger2",
+      "repo": "propst-design/gtmf-tiger2",
+      "name": "Tiger II (Pz.Kpfw. VI Ausf. B) Mod",
+      "kind": "addon",
+      "author": "propst-design",
+      "description": "Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units."
+    }
+  ]
+}

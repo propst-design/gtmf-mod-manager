@@ -22,6 +22,23 @@ struct ApplyResult {
     std::string error;
 };
 
+struct CatalogModEntry {
+    std::string id;
+    std::string repo;         // e.g. "propst-design/gtmf-coop"
+    std::string name;
+    std::string kind;         // "addon" | "dll" | "hybrid"
+    std::string author;
+    std::string description;
+    // Live GitHub release fields (populated by fetch_repo_mod_release)
+    bool release_checked = false;
+    std::string latest_tag;
+    std::string html_url;
+    std::string asset_name;
+    std::string asset_url;
+    uint64_t asset_size = 0;
+    std::string error;
+};
+
 // Semver comparison: returns true strictly when candidate > current.
 bool is_newer_version(const std::string& current, const std::string& candidate);
 
@@ -44,5 +61,10 @@ ApplyResult download_and_apply_update(
     const std::filesystem::path& exe_path,
     std::function<void(const std::string&)> on_status = nullptr
 );
+
+// Curated GitHub mod catalog (fetches remote catalog.json with built-in fallback) + release lookup + download
+std::vector<CatalogModEntry> fetch_mod_catalog(const std::string& manager_repo);
+CatalogModEntry fetch_repo_mod_release(const CatalogModEntry& base_entry);
+bool download_mod_archive(const std::string& url, const std::filesystem::path& dest, std::string& err_out);
 
 } // namespace gtmf::updater

@@ -193,7 +193,7 @@ bool http_get_string(const std::string& url, std::string& out, std::string& err_
     }, err_out, timeout_ms);
 }
 
-bool http_download_file(const std::string& url, const fs::path& dest, std::string& err_out, DWORD timeout_ms = 30000) {
+bool http_download_file(const std::string& url, const fs::path& dest, std::string& err_out, DWORD timeout_ms = 60000) {
     std::ofstream f(dest, std::ios::binary | std::ios::trunc);
     if (!f) {
         err_out = "Cannot create temporary download file.";
@@ -202,7 +202,7 @@ bool http_download_file(const std::string& url, const fs::path& dest, std::strin
     size_t total = 0;
     bool ok = http_get_impl(url, [&](const uint8_t* data, size_t n) {
         total += n;
-        if (total > 64 * 1024 * 1024) return false; // sanity cap: 64 MB
+        if (total > 512ull * 1024ull * 1024ull) return false; // sanity cap: 512 MB for large mod packs
         f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
         return static_cast<bool>(f);
     }, err_out, timeout_ms);
@@ -446,6 +446,112 @@ ApplyResult download_and_apply_update(
     CloseHandle(pi.hProcess);
     res.ok = true;
     return res;
+}
+
+std::vector<CatalogModEntry> fetch_mod_catalog(const std::string& manager_repo) {
+    std::vector<CatalogModEntry> fallback = {
+        {
+            "gtmf_coop",
+            "propst-design/gtmf-coop",
+            "GTMF 2-Player Co-op Mod",
+            "dll",
+            "propst-design",
+            "Deterministic 2-player lockstep Co-op (Campaign & Quick Battle) with F6 in-game menu and diegetic tactical markers.",
+        },
+        {
+            "gtmf_trench_dig",
+            "propst-design/gtmf-trench-dig",
+            "GTMF Trench Digging Mod",
+            "dll",
+            "propst-design",
+            "Mid-battle 2-stage infantry trench digging (hasty foxholes to full prepared trenches) for Single-Player & Co-op.",
+        },
+        {
+            "tiger2",
+            "propst-design/gtmf-tiger2",
+            "Tiger II (Pz.Kpfw. VI Ausf. B) Mod",
+            "addon",
+            "propst-design",
+            "Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units.",
+        },
+    };
+
+    std::string url = "https://raw.githubusercontent.com/" + manager_repo + "/main/catalog.json";
+    std::string body, err;
+    if (!http_get_string(url, body, err, 6000)) {
+        return fallback;
+    }
+
+    try {
+        json j = json::parse(body);
+        if (!j.contains("mods") || !j["mods"].is_array()) return fallback;
+        std::vector<CatalogModEntry> out;
+        for (const auto& item : j["mods"]) {
+            CatalogModEntry e;
+            e.id = item.value("id", "");
+            e.repo = item.value("repo", "");
+            e.name = item.value("name", e.repo);
+            e.kind = item.value("kind", "addon");
+            e.author = item.value("author", "");
+            e.description = item.value("description", "");
+            if (!e.repo.empty()) out.push_back(std::move(e));
+        }
+        return out.empty() ? fallback : out;
+    } catch (...) {
+        return fallback;
+    }
+}
+
+CatalogModEntry fetch_repo_mod_release(const CatalogModEntry& base_entry) {
+    CatalogModEntry out = base_entry;
+    if (out.repo.empty()) {
+        out.error = "Missing GitHub repository name (expected owner/repo).";
+        return out;
+    }
+
+    std::string url = "https://api.github.com/repos/" + out.repo + "/releases/latest";
+    std::string body, err;
+    if (!http_get_string(url, body, err, 8000)) {
+        out.error = err;
+        return out;
+    }
+
+    try {
+        json j = json::parse(body);
+        out.release_checked = true;
+        out.latest_tag = j.value("tag_name", "");
+        out.html_url = j.value("html_url", "https://github.com/" + out.repo + "/releases");
+        if (out.name.empty() || out.name == out.repo) {
+            std::string rname = j.value("name", "");
+            if (!rname.empty()) out.name = rname;
+        }
+        if (j.contains("assets") && j["assets"].is_array()) {
+            for (const auto& a : j["assets"]) {
+                std::string aname = a.value("name", "");
+                std::string low = to_lower_ascii(aname);
+                bool is_arch =
+                    (low.size() >= 4 && low.compare(low.size() - 4, 4, ".zip") == 0) ||
+                    (low.size() >= 7 && low.compare(low.size() - 7, 7, ".gt3ext") == 0) ||
+                    (low.size() >= 13 && low.compare(low.size() - 13, 13, ".gt2extension") == 0);
+                if (is_arch) {
+                    out.asset_name = aname;
+                    out.asset_url = a.value("browser_download_url", "");
+                    out.asset_size = a.value("size", 0ull);
+                    break;
+                }
+            }
+        }
+        if (out.asset_url.empty()) {
+            out.error = "Latest release has no .zip / .gt3ext archive asset.";
+        }
+    } catch (const std::exception& ex) {
+        out.error = std::string("Invalid GitHub release response: ") + ex.what();
+    }
+    return out;
+}
+
+bool download_mod_archive(const std::string& url, const fs::path& dest, std::string& err_out) {
+    return http_download_file(url, dest, err_out, 120000);
 }
 
 } // namespace gtmf::updater

@@ -288,10 +288,56 @@
   }
   .modal-backdrop.active { display: flex; }
   .modal {
-    width: 420px; max-width: 92vw;
+    width: 460px; max-width: 92vw;
     background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
     padding: 18px 20px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
   }
+  .modal.wide { width: 560px; }
+  .settings-section {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+    padding: 12px 14px; margin-bottom: 12px;
+  }
+  .settings-label {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+  }
+  .settings-path {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11.5px; color: var(--text); word-break: break-all;
+    margin-bottom: 10px; line-height: 1.4;
+  }
+  .settings-hint {
+    font-size: 11.5px; color: var(--dim); margin: 0 0 10px; line-height: 1.45;
+  }
+  .settings-btns { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+  /* Get Mods Catalog Modal */
+  .modal.catalog { width: 650px; max-height: 84vh; display: flex; flex-direction: column; }
+  .catalog-head {
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;
+  }
+  .catalog-head h3 { margin: 0; }
+  .catalog-list {
+    overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px;
+    margin-bottom: 12px; padding-right: 2px;
+  }
+  .catalog-card {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+    padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  }
+  .catalog-card-info { flex: 1; min-width: 0; }
+  .catalog-desc {
+    margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.4;
+  }
+  .catalog-sub {
+    margin-top: 4px; font-family: Consolas, monospace; font-size: 11px; color: var(--dim);
+  }
+  .catalog-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .catalog-custom-row {
+    display: flex; align-items: center; gap: 8px;
+    padding-top: 10px; border-top: 1px solid var(--border); margin-bottom: 12px;
+  }
+  .catalog-custom-row input { margin-bottom: 0; flex: 1; }
   .modal h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
   .modal p { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
   .modal input {
@@ -328,6 +374,7 @@
   <!-- Toolbar -->
   <div class="toolbar">
     <div class="toolbar-group">
+      <button class="btn primary" id="btnGetMods" title="Install or update mods directly from GitHub Releases">Get Mods</button>
       <button class="btn" id="btnAddArchive">+ Add Archive</button>
       <button class="btn" id="btnAddFolder">+ Add Folder</button>
       <button class="btn" id="btnRefresh">&#8635; Refresh</button>
@@ -338,7 +385,7 @@
       </select>
       <button class="btn sm" id="btnSavePreset" title="Save current enabled mods as a preset">Save Preset</button>
       <button class="btn sm" id="btnVanilla" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
-      <button class="btn sm" id="btnOpenGame" title="Open game directory">Game Dir</button>
+      <button class="btn sm" id="btnSettings" title="Configure game &amp; mod storage folders">Settings</button>
     </div>
   </div>
 
@@ -384,6 +431,68 @@
   </div>
 </div>
 
+<!-- Get Mods (GitHub Catalog) Modal -->
+<div class="modal-backdrop" id="catalogBackdrop">
+  <div class="modal catalog">
+    <div class="catalog-head">
+      <h3>Get Mods (GitHub)</h3>
+      <button class="btn sm" id="btnCatalogRefresh">&#8635; Refresh Releases</button>
+    </div>
+    <p style="margin-bottom:10px">1-click install and update mods straight from GitHub Releases. Your <code>.ini</code> settings and load order are preserved across updates.</p>
+
+    <div class="catalog-list" id="catalogList"></div>
+
+    <div class="catalog-custom-row">
+      <input type="text" id="customRepoInput" placeholder="Install from any GitHub repo (e.g. owner/repo or https://github.com/owner/repo)">
+      <button class="btn sm" id="btnInstallCustomRepo">Install</button>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn primary" id="btnCatalogClose">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div class="modal-backdrop" id="settingsBackdrop">
+  <div class="modal wide">
+    <h3>Settings &amp; Storage</h3>
+    <p>Configure where Graviteam Tactics is installed and where your staged mods &amp; vanilla backups are stored.</p>
+
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>GAME INSTALLATION FOLDER</span>
+      </div>
+      <div class="settings-path" id="setGamePath">—</div>
+      <div class="settings-btns">
+        <button class="btn sm" id="btnSetChangeGame">Change Folder...</button>
+        <button class="btn sm" id="btnSetOpenGame">Open in Explorer</button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>MOD STORAGE &amp; STAGING FOLDER</span>
+        <span id="setStoreSize" style="font-family:Consolas,monospace;color:var(--dim)"></span>
+      </div>
+      <div class="settings-path" id="setStorePath">—</div>
+      <div class="settings-hint">
+        Holds your staged mod copies, presets, and immutable vanilla <code>paths.cfgpack</code> backup.
+        Moving this folder safely copies your library across drives (e.g. from C: to D: or E:).
+      </div>
+      <div class="settings-btns">
+        <button class="btn sm" id="btnSetChangeStore">Move / Change Folder...</button>
+        <button class="btn sm" id="btnSetOpenStore">Open in Explorer</button>
+        <button class="btn sm" id="btnSetResetStore">Reset Default</button>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn primary" id="btnSettingsClose">Done</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal -->
 <div class="modal-backdrop" id="modalBackdrop">
   <div class="modal">
@@ -405,15 +514,27 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.1.0",
+  app_version: "1.2.0",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
   game_dir: "",
+  store_dir: "",
+  default_store_dir: "",
+  store_is_custom: false,
+  store_size_bytes: 0,
   running_processes: [],
   mods: [],
   unmanaged: [],
   presets: [],
+  catalog: { loading: false, installing: false, installing_repo: "", entries: [] },
   update: { available: false, tag_name: "", html_url: "", applying: false },
 };
+
+function formatBytes(b) {
+  if (!b || b <= 0) return "0 KB";
+  if (b < 1024 * 1024) return (b / 1024).toFixed(0) + " KB";
+  if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + " MB";
+  return (b / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
 
 let modalHandler = null;
 function openModal({ title, body, confirmText = "Confirm", danger = false, input = false, defaultValue = "", onConfirm }) {
@@ -476,6 +597,10 @@ function render() {
   document.getElementById("btnVanilla").disabled = locked || !state.game_dir;
   document.getElementById("btnAddArchive").disabled = !state.game_dir;
   document.getElementById("btnAddFolder").disabled = !state.game_dir;
+  document.getElementById("btnGetMods").disabled = !state.game_dir;
+
+  // Render Get Mods catalog list
+  renderCatalog(locked);
 
   // Presets dropdown
   const sel = document.getElementById("presetSelect");
@@ -488,8 +613,15 @@ function render() {
   }
   sel.disabled = locked || state.presets.length === 0;
 
-  // Auto-update banner + footer version
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.1.0");
+  // Auto-update banner + footer version + Settings modal fields
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.2.0");
+  document.getElementById("setGamePath").textContent = state.game_dir || "Not selected";
+  document.getElementById("setStorePath").textContent = state.store_dir || "—";
+  document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
+  document.getElementById("btnSetChangeStore").disabled = locked || !state.game_dir;
+  document.getElementById("btnSetResetStore").disabled = locked || !state.game_dir || !state.store_is_custom;
+  document.getElementById("btnSetOpenGame").disabled = !state.game_dir;
+  document.getElementById("btnSetOpenStore").disabled = !state.store_dir;
   const ubanner = document.getElementById("updateBanner");
   const ubtn = document.getElementById("btnApplyUpdate");
   if (state.update && state.update.available) {
@@ -604,6 +736,66 @@ function render() {
   list.innerHTML = html;
 }
 
+function renderCatalog(locked) {
+  const box = document.getElementById("catalogList");
+  const cat = state.catalog || { loading: false, installing: false, installing_repo: "", entries: [] };
+  document.getElementById("btnCatalogRefresh").disabled = cat.loading || cat.installing;
+  document.getElementById("btnInstallCustomRepo").disabled = locked || cat.installing || !state.game_dir;
+
+  if (cat.loading && (!cat.entries || cat.entries.length === 0)) {
+    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>Fetching latest releases from GitHub...</p></div>`;
+    return;
+  }
+  if (!cat.entries || cat.entries.length === 0) {
+    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>Click <b>Refresh Releases</b> to load available GitHub mods.</p></div>`;
+    return;
+  }
+
+  let html = "";
+  for (const c of cat.entries) {
+    const kindCls = c.kind === "dll" ? "dll" : c.kind === "hybrid" ? "hybrid" : "addon";
+    const isBusyThis = cat.installing && cat.installing_repo.toLowerCase() === c.repo.toLowerCase();
+    const disabledAll = locked || cat.installing || !c.has_asset || !state.game_dir;
+
+    let tagBadge = c.latest_tag
+      ? `<span class="badge rank">${escapeHtml(c.latest_tag)}</span>`
+      : (c.error ? `<span class="badge warn" title="${escapeHtml(c.error)}">OFFLINE</span>` : "");
+
+    let actionBtn = "";
+    if (isBusyThis) {
+      actionBtn = `<button class="btn primary sm" disabled>Installing...</button>`;
+    } else if (c.installed && c.update_available) {
+      actionBtn = `<button class="btn warn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>Update &rarr; ${escapeHtml(c.latest_tag)}</button>`;
+    } else if (c.installed) {
+      actionBtn = `<span class="badge conflict-win">INSTALLED</span>
+        <button class="btn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""} title="Download latest release &amp; reinstall in place">Reinstall</button>`;
+    } else {
+      actionBtn = `<button class="btn primary sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>Install</button>`;
+    }
+
+    const sizeTxt = c.asset_size > 0 ? `  •  ${formatBytes(c.asset_size)}` : "";
+    const instTxt = c.installed && c.installed_ver ? `  •  Installed: ${c.installed_ver}` : "";
+
+    html += `
+      <div class="catalog-card">
+        <div class="catalog-card-info">
+          <div class="mod-title-row">
+            <span class="mod-name">${escapeHtml(c.name)}</span>
+            <span class="badge ${kindCls}">${escapeHtml(c.kind.toUpperCase())}</span>
+            ${tagBadge}
+          </div>
+          <div class="catalog-desc">${escapeHtml(c.description || "")}</div>
+          <div class="catalog-sub">${escapeHtml(c.repo)}${escapeHtml(sizeTxt)}${escapeHtml(instTxt)}</div>
+        </div>
+        <div class="catalog-actions">
+          <button class="btn sm" data-gh-open="${escapeHtml(c.html_url)}" title="Open on GitHub">GitHub</button>
+          ${actionBtn}
+        </div>
+      </div>`;
+  }
+  box.innerHTML = html;
+}
+
 // Mod card event delegation
 document.getElementById("modList").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-act]");
@@ -631,7 +823,53 @@ document.getElementById("btnLaunch").onclick = () => post({ cmd: "launch_game" }
 document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
 document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });
 document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
-document.getElementById("btnOpenGame").onclick = () => post({ cmd: "open_game_dir" });
+document.getElementById("btnGetMods").onclick = () => {
+  document.getElementById("catalogBackdrop").classList.add("active");
+  post({ cmd: "fetch_catalog", force: false });
+};
+document.getElementById("btnCatalogClose").onclick = () => {
+  document.getElementById("catalogBackdrop").classList.remove("active");
+};
+document.getElementById("catalogBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "catalogBackdrop") document.getElementById("catalogBackdrop").classList.remove("active");
+});
+document.getElementById("btnCatalogRefresh").onclick = () => post({ cmd: "fetch_catalog", force: true });
+document.getElementById("btnInstallCustomRepo").onclick = () => {
+  const inp = document.getElementById("customRepoInput");
+  const val = inp.value.trim();
+  if (!val) return;
+  inp.value = "";
+  post({ cmd: "install_github_mod", repo: val });
+};
+document.getElementById("customRepoInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") document.getElementById("btnInstallCustomRepo").click();
+});
+document.getElementById("catalogList").addEventListener("click", (e) => {
+  const openBtn = e.target.closest("button[data-gh-open]");
+  if (openBtn) {
+    post({ cmd: "open_url", url: openBtn.dataset.ghOpen });
+    return;
+  }
+  const instBtn = e.target.closest("button[data-gh-install]");
+  if (instBtn && !instBtn.disabled) {
+    post({ cmd: "install_github_mod", repo: instBtn.dataset.ghInstall, id: instBtn.dataset.ghId || "" });
+  }
+});
+
+document.getElementById("btnSettings").onclick = () => {
+  document.getElementById("settingsBackdrop").classList.add("active");
+};
+document.getElementById("btnSettingsClose").onclick = () => {
+  document.getElementById("settingsBackdrop").classList.remove("active");
+};
+document.getElementById("settingsBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "settingsBackdrop") document.getElementById("settingsBackdrop").classList.remove("active");
+});
+document.getElementById("btnSetChangeGame").onclick = () => post({ cmd: "pick_game_dir" });
+document.getElementById("btnSetOpenGame").onclick = () => post({ cmd: "open_game_dir" });
+document.getElementById("btnSetChangeStore").onclick = () => post({ cmd: "pick_store_dir" });
+document.getElementById("btnSetOpenStore").onclick = () => post({ cmd: "open_store_dir" });
+document.getElementById("btnSetResetStore").onclick = () => post({ cmd: "reset_store_dir" });
 document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
 document.getElementById("btnApplyUpdate").onclick = () => post({ cmd: "apply_update" });
 document.getElementById("btnReleaseNotes").onclick = () => post({ cmd: "open_release_notes" });

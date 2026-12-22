@@ -36,6 +36,8 @@ struct ModRecord {
     std::vector<std::string> backed_up_vanilla_files;
     std::string added_at;
     std::string source_note;
+    std::string source_repo;   // optional GitHub owner/repo for 1-click updates
+    std::string installed_tag; // optional release tag (e.g. "v0.1.1")
 };
 
 struct DetectedMod {
@@ -59,6 +61,11 @@ struct AddonConflictInfo {
     std::string other_mod_name;
     bool this_wins = true; // true if this mod has higher priority than other_mod
     std::vector<std::string> shared_entries; // e.g. "ui_params", "common_res_mod"
+};
+
+struct StoreMigrationResult {
+    bool connected_existing = false; // true if target already had state.json (loaded without overwriting)
+    std::filesystem::path new_store_dir;
 };
 
 class ModManager {
@@ -94,6 +101,15 @@ public:
     std::vector<ModRecord> adopt_all_detected();
 
     ModRecord import_mod(const std::filesystem::path& source_path, bool enable_after = false);
+    ModRecord install_or_update_from_github(
+        const std::filesystem::path& archive_path,
+        const std::string& preferred_id,
+        const std::string& source_repo,
+        const std::string& release_tag,
+        const std::string& fallback_name = "",
+        const std::string& fallback_author = "",
+        bool enable_if_new = true
+    );
     ModRecord enable_mod(const std::string& mod_id);
     ModRecord disable_mod(const std::string& mod_id);
     ModRecord toggle_mod(const std::string& mod_id);
@@ -109,6 +125,10 @@ public:
 
     // Cross-addon .flatdata (AZP3) table conflict analysis
     std::unordered_map<std::string, std::vector<AddonConflictInfo>> analyze_addon_conflicts() const;
+
+    // Storage & migration helpers
+    uint64_t store_size_bytes() const;
+    StoreMigrationResult migrate_store(const std::filesystem::path& new_store_dir);
 
     void rebuild_paths_cfgpack();
 

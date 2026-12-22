@@ -322,6 +322,129 @@ int main() {
         std::cout << "  [PASS] Auto-updater semver, BCrypt SHA-256, SHA256SUMS parser, and cleanup\n";
     }
 
+    // Test 5: Optional gtmf_mod.json manifest (stripped from deploy) + safe storage folder migration
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st1 = ws.root / "store_c";
+        fs::path st2 = ws.root / "store_e";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(gd, st1, []() { return std::vector<std::string>{}; });
+
+        // Import DLL zip with gtmf_mod.json
+        fs::path dll_zip = ws.root / "custom_hook.zip";
+        std::string mf = R"({"id":"trench_fx","name":"Trench FX Hook","author":"Jacob","version":"v0.4.2"})";
+        write_zip(dll_zip, {
+            {"gtmf_mod.json", std::vector<uint8_t>(mf.begin(), mf.end())},
+            {"version.dll", {'M', 'Z', '1', '2'}},
+            {"trench_fx.ini", {'[', 'f', 'x', ']'}},
+        });
+
+        auto rec = mm.import_mod(dll_zip, true);
+        CHECK(rec.id == "trench_fx");
+        CHECK(rec.name == "Trench FX Hook");
+        CHECK(rec.authors == "Jacob");
+        CHECK(rec.version == "v0.4.2");
+        CHECK(fs::is_regular_file(gd / "version.dll"));
+        CHECK(!fs::exists(gd / "gtmf_mod.json")); // NEVER deployed into game root!
+        CHECK(mm.store_size_bytes() > 0);
+
+        // Reject unsafe migration targets (inside game dir, or nested inside old store)
+        bool rejected_game = false;
+        try { mm.migrate_store(gd / "bad_store"); } catch (const ModManagerError&) { rejected_game = true; }
+        CHECK(rejected_game);
+
+        bool rejected_nested = false;
+        try { mm.migrate_store(st1 / "nested"); } catch (const ModManagerError&) { rejected_nested = true; }
+        CHECK(rejected_nested);
+
+        // Safe migration from st1 -> st2
+        auto mres = mm.migrate_store(st2);
+        CHECK(!mres.connected_existing);
+        CHECK(fs::is_regular_file(st2 / "state.json"));
+        CHECK(fs::is_regular_file(st2 / "backups/paths.cfgpack.vanilla"));
+        CHECK(fs::is_regular_file(st2 / "mods/trench_fx/root/version.dll"));
+        CHECK(!fs::exists(st1));
+
+        // Disabling & re-enabling after migration works seamlessly!
+        mm.disable_mod("trench_fx");
+        CHECK(!fs::exists(gd / "version.dll"));
+        mm.enable_mod("trench_fx");
+        CHECK(fs::is_regular_file(gd / "version.dll"));
+
+        // Connecting to an existing library (st2) from a fresh store (st3) loads without overwriting!
+        fs::path st3 = ws.root / "store_fresh";
+        ModManager mm2(gd, st3, []() { return std::vector<std::string>{}; });
+        CHECK(mm2.mods().empty());
+        auto cres = mm2.migrate_store(st2);
+        CHECK(cres.connected_existing);
+        CHECK(mm2.mods().size() == 1 && mm2.mods()[0].id == "trench_fx");
+
+        std::cout << "  [PASS] gtmf_mod.json manifest, deploy stripping, and safe storage migration\n";
+    }
+
+    // Test 6: Manual-installer helper filtering (tiger2 release zip) + GitHub in-place update preserving .ini & order
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+
+        // Simulate exact propst-design/gtmf-tiger2 v0.1.1 release zip (includes install_tiger2.exe + .bat + README!)
+        fs::path t2_zip = ws.root / "gtmf-tiger2-v0.1.1.zip";
+        write_zip(t2_zip, {
+            {"data/addons/tiger2/desc.addpack", make_desc("Tiger II (Pz.Kpfw. VI Ausf. B) Mod", "Custom Mod", "tiger2", 100)},
+            {"data/addons/tiger2/shared/packed_data/tabs_tiger2.flatdata", make_flatdata({{"techn_pz6b", "config"}})},
+            {"install_tiger2.exe", {'M', 'Z', 'I', 'N'}},
+            {"install_tiger2.bat", {'@', 'e', 'c', 'h', 'o'}},
+            {"uninstall_tiger2.bat", {'@', 'e', 'c', 'h', 'o'}},
+            {"README_TIGER2.md", {'#', ' ', 'T', '2'}},
+        });
+        auto t2 = mm.install_or_update_from_github(t2_zip, "tiger2", "propst-design/gtmf-tiger2", "v0.1.1", "Tiger II Mod", "propst-design", true);
+        CHECK(t2.kind == "addon"); // Pure ADDON, NOT polluted into hybrid by install_tiger2.exe!
+        CHECK(t2.root_files.empty());
+        CHECK(!fs::exists(gd / "install_tiger2.exe"));
+        CHECK(!fs::exists(gd / "README_TIGER2.md"));
+        CHECK(fs::is_regular_file(gd / "data/addons/tiger2/desc.addpack"));
+
+        // Simulate propst-design/gtmf-coop v0.1.1 -> user edits gtmf_coop.ini -> in-place update to v0.2.0!
+        fs::path coop_v1 = ws.root / "gtmf-coop-v0.1.1.zip";
+        write_zip(coop_v1, {
+            {"dinput8.dll", {'V', '1', '0', '0'}},
+            {"gtmf_coop_bridge.exe", {'B', 'R', '1'}},
+            {"gtmf_coop.ini", {'[', 'c', 'o', 'o', 'p', ']', '\n', 'i', 'p', '=', '1', '\n'}},
+            {"README_COOP.md", {'#', ' ', 'C'}},
+            {"uninstall_coop.bat", {'@', 'e'}},
+        });
+        auto c1 = mm.install_or_update_from_github(coop_v1, "gtmf_coop", "propst-design/gtmf-coop", "v0.1.1", "GTMF Co-op", "propst-design", true);
+        CHECK(c1.kind == "dll" && c1.enabled && c1.installed_tag == "v0.1.1");
+        CHECK(!fs::exists(gd / "uninstall_coop.bat"));
+        CHECK(read_text(gd / "dinput8.dll") == "V100");
+
+        // User edits gtmf_coop.ini with their WAN IP
+        write_text(gd / "gtmf_coop.ini", "[coop]\nhost_ip=203.0.113.99\n");
+
+        // Update in place to v0.2.0
+        fs::path coop_v2 = ws.root / "gtmf-coop-v0.2.0.zip";
+        write_zip(coop_v2, {
+            {"dinput8.dll", {'V', '2', '0', '0'}},
+            {"gtmf_coop_bridge.exe", {'B', 'R', '2'}},
+            {"gtmf_coop.ini", {'[', 'c', 'o', 'o', 'p', ']', '\n', 'i', 'p', '=', '0', '\n'}},
+        });
+        auto c2 = mm.install_or_update_from_github(coop_v2, "gtmf_coop", "propst-design/gtmf-coop", "v0.2.0", "GTMF Co-op", "propst-design", true);
+        CHECK(mm.mods().size() == 2); // Updated in place, NOT duplicated!
+        CHECK(c2.id == "gtmf_coop" && c2.installed_tag == "v0.2.0" && c2.enabled);
+        CHECK(read_text(gd / "dinput8.dll") == "V200");
+        CHECK(read_text(gd / "gtmf_coop.ini").find("203.0.113.99") != std::string::npos); // User config preserved!
+
+        std::cout << "  [PASS] Manual helper filtering (tiger2) and GitHub in-place mod update with .ini preservation\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

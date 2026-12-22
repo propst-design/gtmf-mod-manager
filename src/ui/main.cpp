@@ -33,9 +33,11 @@ using json = nlohmann::json;
 namespace {
 
 constexpr UINT_PTR kTimerPollGame = 1;
-constexpr UINT kMsgUpdateChecked = WM_APP + 1;
-constexpr UINT kMsgUpdateStatus  = WM_APP + 2;
-constexpr UINT kMsgUpdateDone    = WM_APP + 3;
+constexpr UINT kMsgUpdateChecked      = WM_APP + 1;
+constexpr UINT kMsgUpdateStatus       = WM_APP + 2;
+constexpr UINT kMsgUpdateDone         = WM_APP + 3;
+constexpr UINT kMsgCatalogLoaded      = WM_APP + 4;
+constexpr UINT kMsgCatalogInstallDone = WM_APP + 5;
 
 // Minimal zero-dependency COM callback wrapper for WebView2 handlers
 template <typename Interface, typename Fn>
@@ -240,8 +242,126 @@ struct AppHost {
     fs::path game_dir;
     std::string game_title = "Graviteam Tactics: Mius-Front";
     std::string steam_app_id = "312980";
+    std::unordered_map<std::string, std::string> custom_store_dirs;
     std::unique_ptr<gtmf::ModManager> manager;
     std::vector<std::string> last_running;
+
+    // Async GitHub Mod Catalog & 1-click installer state
+    struct PendingGitHubInstall {
+        bool ok = false;
+        std::string error;
+        fs::path temp_zip;
+        std::string preferred_id;
+        std::string repo;
+        std::string tag;
+        std::string name;
+        std::string author;
+    };
+    std::mutex catalog_mtx;
+    std::vector<gtmf::updater::CatalogModEntry> catalog_entries;
+    PendingGitHubInstall pending_gh_install;
+    std::atomic<bool> catalog_loading{false};
+    std::atomic<bool> catalog_loaded_once{false};
+    std::atomic<bool> catalog_installing{false};
+    std::string catalog_installing_repo;
+
+    void start_fetch_catalog(bool force) {
+        if (catalog_loading.exchange(true)) return;
+        if (!force && catalog_loaded_once.load()) {
+            catalog_loading.store(false);
+            push_state();
+            return;
+        }
+        HWND target = hwnd;
+        push_state();
+        std::thread([this, target]() {
+            auto entries = gtmf::updater::fetch_mod_catalog(gtmf::kGitHubRepo);
+            for (auto& e : entries) {
+                e = gtmf::updater::fetch_repo_mod_release(e);
+            }
+            {
+                std::lock_guard<std::mutex> lk(catalog_mtx);
+                catalog_entries = std::move(entries);
+            }
+            catalog_loaded_once.store(true);
+            catalog_loading.store(false);
+            if (target && IsWindow(target)) PostMessageW(target, kMsgCatalogLoaded, 0, 0);
+        }).detach();
+    }
+
+    void start_github_install(const std::string& repo_input, const std::string& preferred_id_in = "") {
+        if (!manager) {
+            push_state("Please select your game folder first.", "warn");
+            return;
+        }
+        if (!gtmf::proc::get_running_game_processes().empty()) {
+            push_state("Close Graviteam Tactics before installing or updating mods.", "error");
+            return;
+        }
+        if (catalog_installing.exchange(true)) return;
+
+        // Normalize repo (accepts "owner/repo" or "https://github.com/owner/repo")
+        std::string repo = repo_input;
+        const std::string gh_prefix = "https://github.com/";
+        if (repo.rfind(gh_prefix, 0) == 0) repo = repo.substr(gh_prefix.size());
+        while (!repo.empty() && repo.back() == '/') repo.pop_back();
+        // Strip trailing /releases... if pasted from browser
+        auto slash1 = repo.find('/');
+        if (slash1 != std::string::npos) {
+            auto slash2 = repo.find('/', slash1 + 1);
+            if (slash2 != std::string::npos) repo = repo.substr(0, slash2);
+        }
+
+        gtmf::updater::CatalogModEntry base;
+        base.id = preferred_id_in;
+        base.repo = repo;
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            catalog_installing_repo = repo;
+            for (const auto& e : catalog_entries) {
+                if (_stricmp(e.repo.c_str(), repo.c_str()) == 0) {
+                    base = e;
+                    break;
+                }
+            }
+        }
+
+        HWND target = hwnd;
+        push_state("Downloading latest release from " + repo + "...", "info");
+        std::thread([this, target, base]() {
+            PendingGitHubInstall res;
+            res.repo = base.repo;
+            res.preferred_id = base.id;
+            res.name = base.name;
+            res.author = base.author;
+
+            auto rel = base.asset_url.empty() ? gtmf::updater::fetch_repo_mod_release(base) : base;
+            if (rel.asset_url.empty()) {
+                res.error = rel.error.empty() ? ("No downloadable release archive found for " + base.repo) : rel.error;
+            } else {
+                res.tag = rel.latest_tag;
+                if (res.name.empty()) res.name = rel.name;
+                wchar_t tmp_base[MAX_PATH] = {};
+                GetTempPathW(MAX_PATH, tmp_base);
+                std::wstring ext = L".zip";
+                std::string aname = rel.asset_name;
+                if (aname.size() >= 7 && _stricmp(aname.c_str() + aname.size() - 7, ".gt3ext") == 0) ext = L".gt3ext";
+                res.temp_zip = fs::path(tmp_base) / (L"gtmf_gh_mod_" + std::to_wstring(GetCurrentProcessId()) + ext);
+                std::string err;
+                if (gtmf::updater::download_mod_archive(rel.asset_url, res.temp_zip, err)) {
+                    res.ok = true;
+                } else {
+                    res.error = "Download failed: " + err;
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lk(catalog_mtx);
+                pending_gh_install = std::move(res);
+            }
+            if (target && IsWindow(target)) PostMessageW(target, kMsgCatalogInstallDone, 0, 0);
+        }).detach();
+    }
 
     // Async auto-updater state
     std::mutex update_mtx;
@@ -304,26 +424,36 @@ struct AppHost {
         fs::create_directories(app_data_dir);
         config_path = app_data_dir / L"config.json";
 
+        // Load saved config.json first (including custom storage folders)
+        std::string saved_game_dir;
+        if (fs::is_regular_file(config_path)) {
+            try {
+                std::ifstream f(config_path);
+                json cfg = json::parse(f);
+                saved_game_dir = cfg.value("game_dir", "");
+                if (cfg.contains("store_dirs") && cfg["store_dirs"].is_object()) {
+                    for (auto it = cfg["store_dirs"].begin(); it != cfg["store_dirs"].end(); ++it) {
+                        if (it.value().is_string()) {
+                            custom_store_dirs[it.key()] = it.value().get<std::string>();
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+
         // 1. CLI override if passed
         if (!cli_game_dir.empty() && gtmf::steam::is_valid_game_dir(cli_game_dir)) {
             set_game_dir(cli_game_dir);
             return;
         }
 
-        // 2. Saved config.json
-        if (fs::is_regular_file(config_path)) {
-            try {
-                std::ifstream f(config_path);
-                json cfg = json::parse(f);
-                std::string saved = cfg.value("game_dir", "");
-                if (!saved.empty()) {
-                    fs::path p = fs::u8path(saved);
-                    if (gtmf::steam::is_valid_game_dir(p)) {
-                        set_game_dir(p);
-                        return;
-                    }
-                }
-            } catch (...) {}
+        // 2. Saved game_dir from config.json
+        if (!saved_game_dir.empty()) {
+            fs::path p = fs::u8path(saved_game_dir);
+            if (gtmf::steam::is_valid_game_dir(p)) {
+                set_game_dir(p);
+                return;
+            }
         }
 
         // 3. Auto-detect via Steam Registry / libraryfolders.vdf / exe_dir
@@ -335,9 +465,18 @@ struct AppHost {
         }
     }
 
+    fs::path default_store_dir() const {
+        return app_data_dir / ("store_" + steam_app_id);
+    }
+
     void save_config() {
         try {
-            json cfg = {{"game_dir", game_dir.u8string()}};
+            json sd = json::object();
+            for (const auto& [k, v] : custom_store_dirs) sd[k] = v;
+            json cfg = {
+                {"game_dir", game_dir.u8string()},
+                {"store_dirs", sd},
+            };
             std::ofstream f(config_path, std::ios::trunc);
             f << cfg.dump(2);
         } catch (...) {}
@@ -354,8 +493,11 @@ struct AppHost {
             steam_app_id = "312980";
         }
 
-        // Per-game isolated store inside %LOCALAPPDATA%\GTMF-Mod-Manager\store_<appid>
-        fs::path store = app_data_dir / ("store_" + steam_app_id);
+        fs::path store = default_store_dir();
+        auto it = custom_store_dirs.find(steam_app_id);
+        if (it != custom_store_dirs.end() && !it->second.empty()) {
+            store = fs::u8path(it->second);
+        }
         manager = std::make_unique<gtmf::ModManager>(game_dir, store);
         save_config();
 
@@ -376,14 +518,69 @@ struct AppHost {
             std::lock_guard<std::mutex> lk(update_mtx);
             uinfo = update_info;
         }
+        json catalog_arr = json::array();
+        std::string installing_repo;
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            installing_repo = catalog_installing_repo;
+            for (const auto& c : catalog_entries) {
+                // Match against currently tracked mods
+                bool installed = false;
+                bool update_avail = false;
+                std::string installed_ver;
+                if (manager) {
+                    for (const auto& m : manager->mods()) {
+                        bool match =
+                            (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
+                            (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
+                        if (match) {
+                            installed = true;
+                            installed_ver = !m.installed_tag.empty() ? m.installed_tag : m.version;
+                            if (!c.latest_tag.empty() &&
+                                (installed_ver.empty() || gtmf::updater::is_newer_version(installed_ver, c.latest_tag))) {
+                                update_avail = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+                catalog_arr.push_back({
+                    {"id", c.id},
+                    {"repo", c.repo},
+                    {"name", c.name},
+                    {"kind", c.kind},
+                    {"author", c.author},
+                    {"description", c.description},
+                    {"latest_tag", c.latest_tag},
+                    {"html_url", c.html_url.empty() ? ("https://github.com/" + c.repo) : c.html_url},
+                    {"asset_size", c.asset_size},
+                    {"has_asset", !c.asset_url.empty()},
+                    {"error", c.error},
+                    {"installed", installed},
+                    {"installed_ver", installed_ver},
+                    {"update_available", update_avail},
+                });
+            }
+        }
+
         json data = {
             {"app_version", gtmf::kAppVersion},
             {"game_title", game_title},
             {"game_dir", game_dir.u8string()},
+            {"store_dir", manager ? manager->store_dir().u8string() : default_store_dir().u8string()},
+            {"default_store_dir", default_store_dir().u8string()},
+            {"store_is_custom", custom_store_dirs.count(steam_app_id) > 0},
+            {"store_size_bytes", manager ? manager->store_size_bytes() : 0ull},
             {"running_processes", gtmf::proc::get_running_game_processes()},
             {"mods", json::array()},
             {"unmanaged", json::array()},
             {"presets", json::array()},
+            {"catalog", {
+                {"loading", catalog_loading.load()},
+                {"installing", catalog_installing.load()},
+                {"installing_repo", installing_repo},
+                {"entries", catalog_arr},
+            }},
             {"update", {
                 {"available", uinfo.update_available},
                 {"tag_name", uinfo.tag_name},
@@ -489,6 +686,22 @@ struct AppHost {
                 if (url.empty()) url = std::string("https://github.com/") + gtmf::kGitHubRepo + "/releases";
                 std::wstring wurl = utf8_to_wide(url);
                 ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            }
+            if (cmd == "open_url") {
+                std::string url = req.value("url", "");
+                if (url.rfind("https://github.com/", 0) == 0) {
+                    std::wstring wurl = utf8_to_wide(url);
+                    ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+                return;
+            }
+            if (cmd == "fetch_catalog") {
+                start_fetch_catalog(req.value("force", false));
+                return;
+            }
+            if (cmd == "install_github_mod") {
+                start_github_install(req.at("repo").get<std::string>(), req.value("id", ""));
                 return;
             }
             if (cmd == "refresh") {
@@ -599,6 +812,29 @@ struct AppHost {
                 push_state("Applied preset '" + name + "'.", "ok");
             } else if (cmd == "open_game_dir") {
                 ShellExecuteW(hwnd, L"open", game_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (cmd == "open_store_dir") {
+                fs::path sd = manager->store_dir();
+                fs::create_directories(sd);
+                ShellExecuteW(hwnd, L"open", sd.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (cmd == "pick_store_dir") {
+                auto picked = pick_folder_dialog(hwnd, L"Select Mod Storage / Staging Folder (outside game folder)");
+                if (!picked.empty()) {
+                    auto res = manager->migrate_store(picked);
+                    custom_store_dirs[steam_app_id] = res.new_store_dir.u8string();
+                    save_config();
+                    push_state(
+                        res.connected_existing
+                            ? ("Connected to existing mod library at " + res.new_store_dir.u8string())
+                            : ("Moved mod storage & backups to " + res.new_store_dir.u8string()),
+                        "ok"
+                    );
+                }
+            } else if (cmd == "reset_store_dir") {
+                fs::path def = default_store_dir();
+                auto res = manager->migrate_store(def);
+                custom_store_dirs.erase(steam_app_id);
+                save_config();
+                push_state("Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
             } else if (cmd == "launch_game") {
                 // Prefer Steam URI so Steam Overlay & Cloud Saves work; fallback to starter_x64.exe
                 std::wstring uri = L"steam://rungameid/" + utf8_to_wide(steam_app_id);
@@ -696,6 +932,37 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     }
                     g_host->push_state(res.error.empty() ? "Update failed." : res.error, "error");
                 }
+            }
+            return 0;
+        case kMsgCatalogLoaded:
+            if (g_host) g_host->push_state();
+            return 0;
+        case kMsgCatalogInstallDone:
+            if (g_host) {
+                AppHost::PendingGitHubInstall res;
+                {
+                    std::lock_guard<std::mutex> lk(g_host->catalog_mtx);
+                    res = std::move(g_host->pending_gh_install);
+                    g_host->catalog_installing_repo.clear();
+                }
+                g_host->catalog_installing.store(false);
+                if (!res.ok) {
+                    g_host->push_state(res.error.empty() ? "GitHub mod download failed." : res.error, "error");
+                } else if (g_host->manager) {
+                    try {
+                        auto rec = g_host->manager->install_or_update_from_github(
+                            res.temp_zip, res.preferred_id, res.repo, res.tag, res.name, res.author, true
+                        );
+                        g_host->push_state(
+                            "Installed & enabled '" + rec.name + "' (" + (res.tag.empty() ? rec.version : res.tag) + ").",
+                            "ok"
+                        );
+                    } catch (const std::exception& ex) {
+                        g_host->push_state(ex.what(), "error");
+                    }
+                }
+                std::error_code ec;
+                if (!res.temp_zip.empty()) fs::remove(res.temp_zip, ec);
             }
             return 0;
         case WM_DESTROY:
