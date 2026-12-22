@@ -44,12 +44,13 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    src\core\azp3.cpp ^
    src\core\process_guard.cpp ^
    src\core\steam_detect.cpp ^
+   src\core\updater.cpp ^
    src\core\mod_manager.cpp ^
    src\ui\main.cpp ^
    build\miniz.obj ^
    build\resources.res ^
    third_party\webview2\WebView2LoaderStatic.lib ^
-   /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib ole32.lib shell32.lib advapi32.lib dwmapi.lib shlwapi.lib version.lib
+   /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib ole32.lib shell32.lib advapi32.lib dwmapi.lib shlwapi.lib version.lib winhttp.lib bcrypt.lib
 if errorlevel 1 exit /b 1
 
 echo [4/4] Compiling and running C++ test suite...
@@ -62,9 +63,10 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    build\azp3.obj ^
    build\process_guard.obj ^
    build\steam_detect.obj ^
+   build\updater.obj ^
    build\mod_manager.obj ^
    build\miniz.obj ^
-   /link /SUBSYSTEM:CONSOLE advapi32.lib shell32.lib ole32.lib
+   /link /SUBSYSTEM:CONSOLE advapi32.lib shell32.lib ole32.lib winhttp.lib bcrypt.lib
 if errorlevel 1 exit /b 1
 
 build\test_native.exe

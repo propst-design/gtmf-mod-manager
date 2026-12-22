@@ -2,6 +2,8 @@
 #include "../src/core/azp3.h"
 #include "../src/core/mod_manager.h"
 #include "../src/core/steam_detect.h"
+#include "../src/core/updater.h"
+#include "../src/core/version.h"
 #include "../third_party/miniz/miniz.h"
 
 #include <windows.h>
@@ -283,6 +285,41 @@ int main() {
         CHECK(mm.check_mod_health(mm.get_mod("tiger2")) == "ok");
 
         std::cout << "  [PASS] Adopt 3 mods, DLL collision guard, .ini sync, zip-slip, and repair\n";
+    }
+
+    // Test 4: Auto-updater semver comparison, BCrypt SHA-256 vectors, SHA256SUMS parsing, old-binary cleanup
+    {
+        CHECK(updater::is_newer_version("1.0.0", "v1.1.0") == true);
+        CHECK(updater::is_newer_version("1.1.0", "v1.1.0") == false);
+        CHECK(updater::is_newer_version("1.1.0", "v1.0.9") == false);
+        CHECK(updater::is_newer_version("1.2.0", "v1.10.0") == true);
+        CHECK(updater::is_newer_version("1.9.9", "v2.0.0") == true);
+        CHECK(updater::is_newer_version("1.1.0", "not-a-ver") == false);
+
+        TempWorkspace ws;
+        fs::path empty_f = ws.root / "empty.bin";
+        fs::path abc_f = ws.root / "abc.bin";
+        write_text(empty_f, "");
+        write_text(abc_f, "abc");
+        CHECK(updater::sha256_file(empty_f) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        CHECK(updater::sha256_file(abc_f) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+        std::string sums =
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  GTMF-Mod-Manager.exe\r\n"
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *other.zip\n";
+        CHECK(updater::parse_sha256sums(sums, "GTMF-Mod-Manager.exe") ==
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        CHECK(updater::parse_sha256sums(sums, "missing.exe").empty());
+
+        fs::path fake_exe = ws.root / "GTMF-Mod-Manager.exe";
+        fs::path fake_old = ws.root / "GTMF-Mod-Manager.exe.old";
+        write_text(fake_exe, "NEW");
+        write_text(fake_old, "OLD");
+        updater::cleanup_old_binary(fake_exe);
+        CHECK(!fs::exists(fake_old));
+        CHECK(fs::is_regular_file(fake_exe));
+
+        std::cout << "  [PASS] Auto-updater semver, BCrypt SHA-256, SHA256SUMS parser, and cleanup\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";

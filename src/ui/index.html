@@ -147,6 +147,16 @@
     flex-shrink: 0;
   }
   .banner.hidden { display: none; }
+  .banner.update {
+    background: #162633; border-color: #2f5a7a;
+  }
+  .banner.update .banner-text { color: #9ad0fa; }
+  .banner-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .version-btn {
+    background: transparent; border: none; padding: 0; color: var(--dim);
+    font: inherit; cursor: pointer; transition: color 0.12s;
+  }
+  .version-btn:hover { color: var(--text); text-decoration: underline; }
   .banner-text { color: var(--warn-fg); font-size: 12px; font-weight: 600; line-height: 1.4; }
 
   /* List Header */
@@ -332,6 +342,15 @@
     </div>
   </div>
 
+  <!-- Auto-Update Available Banner -->
+  <div class="banner update hidden" id="updateBanner">
+    <div class="banner-text" id="updateText"></div>
+    <div class="banner-actions">
+      <button class="btn sm" id="btnReleaseNotes">Release Notes</button>
+      <button class="btn primary sm" id="btnApplyUpdate">Update &amp; Restart</button>
+    </div>
+  </div>
+
   <!-- Unmanaged Installed Mods Banner -->
   <div class="banner hidden" id="unmanagedBanner">
     <div class="banner-text" id="unmanagedText"></div>
@@ -352,7 +371,7 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
-      <span>v1.0.0</span>
+      <button class="version-btn" id="btnVersionCheck" title="Click to check for updates">v1.1.0</button>
     </div>
   </footer>
 </div>
@@ -386,12 +405,14 @@ const post = (msg) => {
 };
 
 let state = {
+  app_version: "1.1.0",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
   game_dir: "",
   running_processes: [],
   mods: [],
   unmanaged: [],
   presets: [],
+  update: { available: false, tag_name: "", html_url: "", applying: false },
 };
 
 let modalHandler = null;
@@ -466,6 +487,20 @@ function render() {
     sel.appendChild(opt);
   }
   sel.disabled = locked || state.presets.length === 0;
+
+  // Auto-update banner + footer version
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.1.0");
+  const ubanner = document.getElementById("updateBanner");
+  const ubtn = document.getElementById("btnApplyUpdate");
+  if (state.update && state.update.available) {
+    document.getElementById("updateText").textContent =
+      `Update available: ${state.update.tag_name} is ready (SHA-256 verified)`;
+    ubtn.disabled = !!state.update.applying;
+    ubtn.textContent = state.update.applying ? "Updating..." : "Update & Restart";
+    ubanner.classList.remove("hidden");
+  } else {
+    ubanner.classList.add("hidden");
+  }
 
   // Unmanaged banner
   const banner = document.getElementById("unmanagedBanner");
@@ -598,6 +633,9 @@ document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder"
 document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
 document.getElementById("btnOpenGame").onclick = () => post({ cmd: "open_game_dir" });
 document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
+document.getElementById("btnApplyUpdate").onclick = () => post({ cmd: "apply_update" });
+document.getElementById("btnReleaseNotes").onclick = () => post({ cmd: "open_release_notes" });
+document.getElementById("btnVersionCheck").onclick = () => post({ cmd: "check_update" });
 
 document.getElementById("btnVanilla").onclick = () => {
   openModal({

@@ -11,6 +11,8 @@
 #include "../core/mod_manager.h"
 #include "../core/process_guard.h"
 #include "../core/steam_detect.h"
+#include "../core/updater.h"
+#include "../core/version.h"
 #include "resources.h"
 
 #include "../../third_party/json/json.hpp"
@@ -20,7 +22,9 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -29,6 +33,9 @@ using json = nlohmann::json;
 namespace {
 
 constexpr UINT_PTR kTimerPollGame = 1;
+constexpr UINT kMsgUpdateChecked = WM_APP + 1;
+constexpr UINT kMsgUpdateStatus  = WM_APP + 2;
+constexpr UINT kMsgUpdateDone    = WM_APP + 3;
 
 // Minimal zero-dependency COM callback wrapper for WebView2 handlers
 template <typename Interface, typename Fn>
@@ -142,10 +149,14 @@ std::string wide_to_utf8(const std::wstring& ws) {
     return out;
 }
 
-fs::path get_exe_dir() {
+fs::path get_exe_path() {
     wchar_t buf[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return fs::path(buf).parent_path();
+    return fs::path(buf);
+}
+
+fs::path get_exe_dir() {
+    return get_exe_path().parent_path();
 }
 
 std::string load_embedded_html() {
@@ -232,6 +243,61 @@ struct AppHost {
     std::unique_ptr<gtmf::ModManager> manager;
     std::vector<std::string> last_running;
 
+    // Async auto-updater state
+    std::mutex update_mtx;
+    gtmf::updater::ReleaseInfo update_info;
+    gtmf::updater::ApplyResult update_apply_res;
+    std::string pending_update_status;
+    std::atomic<bool> update_checking{false};
+    std::atomic<bool> update_applying{false};
+    bool update_manual_check = false;
+
+    void start_update_check(bool manual) {
+        if (update_checking.exchange(true)) return;
+        update_manual_check = manual;
+        HWND target = hwnd;
+        std::thread([this, target]() {
+            auto info = gtmf::updater::check_latest_release(gtmf::kAppVersion, gtmf::kGitHubRepo);
+            {
+                std::lock_guard<std::mutex> lk(update_mtx);
+                update_info = std::move(info);
+            }
+            update_checking.store(false);
+            if (target && IsWindow(target)) {
+                PostMessageW(target, kMsgUpdateChecked, 0, 0);
+            }
+        }).detach();
+    }
+
+    void start_apply_update() {
+        if (update_applying.exchange(true)) return;
+        gtmf::updater::ReleaseInfo snap;
+        {
+            std::lock_guard<std::mutex> lk(update_mtx);
+            snap = update_info;
+        }
+        HWND target = hwnd;
+        fs::path exe_p = get_exe_path();
+        push_state("Starting update to " + snap.tag_name + "...", "info");
+        std::thread([this, target, snap, exe_p]() {
+            auto res = gtmf::updater::download_and_apply_update(snap, exe_p, [&](const std::string& msg) {
+                {
+                    std::lock_guard<std::mutex> lk(update_mtx);
+                    pending_update_status = msg;
+                }
+                if (target && IsWindow(target)) PostMessageW(target, kMsgUpdateStatus, 0, 0);
+            });
+            {
+                std::lock_guard<std::mutex> lk(update_mtx);
+                update_apply_res = std::move(res);
+            }
+            update_applying.store(false);
+            if (target && IsWindow(target)) {
+                PostMessageW(target, kMsgUpdateDone, 0, 0);
+            }
+        }).detach();
+    }
+
     void init_paths(const std::wstring& cli_game_dir) {
         exe_dir = get_exe_dir();
         app_data_dir = gtmf::steam::get_app_data_dir(exe_dir);
@@ -305,13 +371,26 @@ struct AppHost {
     }
 
     json build_state_json() {
+        gtmf::updater::ReleaseInfo uinfo;
+        {
+            std::lock_guard<std::mutex> lk(update_mtx);
+            uinfo = update_info;
+        }
         json data = {
+            {"app_version", gtmf::kAppVersion},
             {"game_title", game_title},
             {"game_dir", game_dir.u8string()},
             {"running_processes", gtmf::proc::get_running_game_processes()},
             {"mods", json::array()},
             {"unmanaged", json::array()},
             {"presets", json::array()},
+            {"update", {
+                {"available", uinfo.update_available},
+                {"tag_name", uinfo.tag_name},
+                {"latest_version", uinfo.latest_version},
+                {"html_url", uinfo.html_url},
+                {"applying", update_applying.load()},
+            }},
         };
         if (!manager) return data;
 
@@ -389,6 +468,27 @@ struct AppHost {
 
             if (cmd == "init") {
                 push_state(manager ? "Ready. Game installation verified." : "Select your Graviteam Tactics folder to get started.", "info");
+                start_update_check(false);
+                return;
+            }
+            if (cmd == "check_update") {
+                push_state("Checking GitHub for updates...", "info");
+                start_update_check(true);
+                return;
+            }
+            if (cmd == "apply_update") {
+                start_apply_update();
+                return;
+            }
+            if (cmd == "open_release_notes") {
+                std::string url;
+                {
+                    std::lock_guard<std::mutex> lk(update_mtx);
+                    url = update_info.html_url;
+                }
+                if (url.empty()) url = std::string("https://github.com/") + gtmf::kGitHubRepo + "/releases";
+                std::wstring wurl = utf8_to_wide(url);
+                ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                 return;
             }
             if (cmd == "refresh") {
@@ -550,6 +650,54 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_TIMER:
             if (wparam == kTimerPollGame && g_host) g_host->poll_game_state();
             return 0;
+        case kMsgUpdateChecked:
+            if (g_host) {
+                gtmf::updater::ReleaseInfo snap;
+                {
+                    std::lock_guard<std::mutex> lk(g_host->update_mtx);
+                    snap = g_host->update_info;
+                }
+                if (snap.update_available) {
+                    g_host->push_state("Update " + snap.tag_name + " is available!", "ok");
+                } else if (g_host->update_manual_check) {
+                    if (!snap.error.empty()) {
+                        g_host->push_state("Update check failed: " + snap.error, "warn");
+                    } else {
+                        g_host->push_state(std::string("You are on the latest version (v") + gtmf::kAppVersion + ").", "ok");
+                    }
+                }
+            }
+            return 0;
+        case kMsgUpdateStatus:
+            if (g_host) {
+                std::string msg;
+                {
+                    std::lock_guard<std::mutex> lk(g_host->update_mtx);
+                    msg = g_host->pending_update_status;
+                }
+                g_host->push_state(msg, "info");
+            }
+            return 0;
+        case kMsgUpdateDone:
+            if (g_host) {
+                gtmf::updater::ApplyResult res;
+                std::string url;
+                {
+                    std::lock_guard<std::mutex> lk(g_host->update_mtx);
+                    res = g_host->update_apply_res;
+                    url = g_host->update_info.html_url;
+                }
+                if (res.ok) {
+                    PostQuitMessage(0);
+                } else {
+                    if (res.open_in_browser && !url.empty()) {
+                        std::wstring wurl = utf8_to_wide(url);
+                        ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    }
+                    g_host->push_state(res.error.empty() ? "Update failed." : res.error, "error");
+                }
+            }
+            return 0;
         case WM_DESTROY:
             KillTimer(hwnd, kTimerPollGame);
             PostQuitMessage(0);
@@ -571,6 +719,7 @@ void enable_dark_titlebar(HWND hwnd) {
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    gtmf::updater::cleanup_old_binary(get_exe_path());
 
     // Optional CLI argument: custom game directory path
     std::wstring cli_arg;

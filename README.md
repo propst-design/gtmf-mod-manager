@@ -36,6 +36,7 @@ Single ~870 KB executable — **no Python, no .NET, no installer, no fuss**. Jus
   - Blocks mod changes while `starter_x64.exe` or `gtmf_coop_bridge.exe` is running.
   - Official Graviteam DLCs (`op_victory`, `stal_donets`, `ma_op_moduler`, etc.) and vanilla game binaries are protected and never deleted.
   - Launches through Steam (`steam://rungameid/312980`) so Steam Overlay and Cloud Saves work normally.
+  - **Built-in SHA-256 verified auto-updater** — checks GitHub Releases asynchronously on startup (fails silently offline), shows a 1-click **Update & Restart** banner when a new release is out, verifies `SHA256SUMS.txt` via Windows BCrypt before swapping, and never touches your mod store.
 
 ---
 
