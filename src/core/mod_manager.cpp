@@ -1,5 +1,6 @@
 #include "mod_manager.h"
 #include "azcf.h"
+#include "azcf_merge.h"
 #include "azp3.h"
 #include "process_guard.h"
 
@@ -27,6 +28,8 @@ const std::unordered_set<std::string> kOfficialAddonFolders = {
     "predators", "bird_grove", "count_bl", "stal_donets", "don_bend",
     "far_esc", "gops", "trlakes",
 };
+
+constexpr const char* kMergedAddonFolder = "_gtmf_merged";
 
 const std::unordered_set<std::string> kProtectedRootFiles = {
     "starter_x64.exe", "steam_api64.dll", "xaudio2_9redist.dll",
@@ -605,6 +608,7 @@ void ModManager::load_state() {
                 if (!pr.name.empty()) presets_.push_back(std::move(pr));
             }
         }
+        auto_merge_enabled_ = j.value("auto_merge_enabled", true);
     } catch (const std::exception& ex) {
         throw ModManagerError("Failed to read state.json: " + std::string(ex.what()));
     }
@@ -620,6 +624,7 @@ void ModManager::save_state() const {
     json root = {
         {"schema_version", 2},
         {"updated_at", now_iso()},
+        {"auto_merge_enabled", auto_merge_enabled_},
         {"mods", j_mods},
         {"presets", j_presets},
     };
@@ -715,7 +720,7 @@ std::vector<DetectedMod> ModManager::scan_unmanaged_mods() const {
         for (const auto& child : children) {
             std::string cname = child.filename().u8string();
             std::string lname = to_lower(cname);
-            if (kOfficialAddonFolders.count(lname) || tracked_addons.count(lname)) continue;
+            if (kOfficialAddonFolders.count(lname) || lname == kMergedAddonFolder || tracked_addons.count(lname)) continue;
 
             fs::path desc_file = child / "desc.addpack";
             azcf::AddonDescMeta meta;
@@ -886,6 +891,7 @@ std::string ModManager::unique_id(const std::string& base) const {
 std::string ModManager::unique_addon_folder(const std::string& base, const std::string& ignore_mod_id) const {
     std::string slug = slugify(base, "custom_mod");
     std::unordered_set<std::string> used = kOfficialAddonFolders;
+    used.insert(kMergedAddonFolder);
     for (const auto& m : mods_) {
         if (m.id != ignore_mod_id && !m.addon_folder.empty()) {
             used.insert(to_lower(m.addon_folder));
@@ -1466,6 +1472,9 @@ std::unordered_map<std::string, std::vector<AddonConflictInfo>> ModManager::anal
         active_addons.push_back(std::move(me));
     }
 
+    auto active_merged = merged_tables();
+    std::unordered_set<std::string> merged_set(active_merged.begin(), active_merged.end());
+
     for (size_t i = 0; i < active_addons.size(); ++i) {
         for (size_t j = i + 1; j < active_addons.size(); ++j) {
             std::vector<std::string> shared;
@@ -1475,13 +1484,190 @@ std::unordered_map<std::string, std::vector<AddonConflictInfo>> ModManager::anal
                 std::back_inserter(shared)
             );
             if (!shared.empty()) {
+                bool all_merged = !shared.empty() && std::all_of(shared.begin(), shared.end(), [&](const std::string& k) {
+                    return merged_set.count(k) > 0;
+                });
                 // i sits higher than j, so i wins over j
-                result[active_addons[i].id].push_back({active_addons[j].id, active_addons[j].name, true, shared});
-                result[active_addons[j].id].push_back({active_addons[i].id, active_addons[i].name, false, shared});
+                result[active_addons[i].id].push_back({active_addons[j].id, active_addons[j].name, true, all_merged, shared});
+                result[active_addons[j].id].push_back({active_addons[i].id, active_addons[i].name, false, all_merged, shared});
             }
         }
     }
     return result;
+}
+
+void ModManager::set_auto_merge_enabled(bool enabled) {
+    require_game_closed();
+    if (auto_merge_enabled_ == enabled) return;
+    auto_merge_enabled_ = enabled;
+    rebuild_paths_cfgpack();
+    save_state();
+}
+
+std::vector<std::string> ModManager::merged_tables() const {
+    std::vector<std::string> out;
+    fs::path merged_pack = addons_dir() / kMergedAddonFolder / "shared" / "packed_data" / "tabs_merged.flatdata";
+    std::error_code ec;
+    if (!fs::is_regular_file(merged_pack, ec)) return out;
+    for (const auto& e : azp3::list_flatdata_entries(merged_pack)) {
+        if (e.type == "config" && !e.name.empty()) out.push_back(e.name);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+bool ModManager::find_vanilla_config(
+    const std::vector<std::pair<std::string, uint32_t>>& vanilla_rows,
+    const std::string& name,
+    const std::string& loc,
+    std::vector<uint8_t>& out_bytes
+) const {
+    std::error_code ec;
+
+    auto search_dir = [&](const fs::path& dir) -> bool {
+        if (!fs::is_directory(dir, ec)) return false;
+        std::vector<fs::path> packs;
+        for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+            if (entry.is_regular_file(ec) && to_lower(entry.path().extension().u8string()) == ".flatdata") {
+                packs.push_back(entry.path());
+            }
+        }
+        std::sort(packs.begin(), packs.end(), [](const fs::path& a, const fs::path& b) {
+            std::string na = to_lower(a.filename().u8string());
+            std::string nb = to_lower(b.filename().u8string());
+            bool ao = (na.find("tabs_oprum") != std::string::npos);
+            bool bo = (nb.find("tabs_oprum") != std::string::npos);
+            if (ao != bo) return ao;
+            return na < nb;
+        });
+        for (const auto& pack : packs) {
+            if (azp3::find_and_extract(pack, name, "config", loc, out_bytes)) {
+                if (out_bytes.size() >= 4 && std::memcmp(out_bytes.data(), "AZCF", 4) == 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    for (const auto& [rel_path, _] : vanilla_rows) {
+        std::string norm = rel_path;
+        std::replace(norm.begin(), norm.end(), '\\', '/');
+        fs::path p = game_dir_ / fs::u8path(norm) / "shared" / "packed_data";
+        if (search_dir(p)) return true;
+    }
+
+    if (search_dir(game_dir_ / "data" / "common" / "shared" / "packed_data")) {
+        return true;
+    }
+    return false;
+}
+
+bool ModManager::sync_merged_patch(
+    const std::vector<const ModRecord*>& enabled_addons,
+    const std::vector<std::pair<std::string, uint32_t>>& vanilla_rows
+) {
+    fs::path merged_dir = addons_dir() / kMergedAddonFolder;
+    std::error_code ec;
+
+    if (!auto_merge_enabled_ || enabled_addons.size() < 2) {
+        if (fs::exists(merged_dir, ec)) fs::remove_all(merged_dir, ec);
+        return false;
+    }
+
+    struct ModPayload {
+        std::string mod_id;
+        std::vector<uint8_t> bytes;
+    };
+    struct EntryBucket {
+        std::string name;
+        std::string loc;
+        std::vector<ModPayload> payloads_low_to_high;
+    };
+
+    std::unordered_map<std::string, EntryBucket> buckets;
+    for (auto it = enabled_addons.rbegin(); it != enabled_addons.rend(); ++it) {
+        const ModRecord* m = *it;
+        fs::path dir = addons_dir() / fs::u8path(m->addon_folder);
+        if (!fs::is_directory(dir, ec)) continue;
+
+        std::vector<fs::path> packs;
+        for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
+            if (e.is_regular_file(ec) && to_lower(e.path().extension().u8string()) == ".flatdata") {
+                packs.push_back(e.path());
+            }
+        }
+        std::sort(packs.begin(), packs.end());
+
+        std::unordered_set<std::string> seen_in_this_mod;
+        for (const auto& pack : packs) {
+            for (const auto& info : azp3::list_flatdata_entries(pack)) {
+                if (info.type != "config" || info.name.empty()) continue;
+                std::string key = info.name + "|" + info.loc;
+                if (!seen_in_this_mod.insert(key).second) continue;
+
+                auto raw = azp3::extract_entry(pack, info);
+                if (raw.size() < 4 || std::memcmp(raw.data(), "AZCF", 4) != 0) continue;
+
+                auto& b = buckets[key];
+                b.name = info.name;
+                b.loc = info.loc;
+                b.payloads_low_to_high.push_back({m->id, std::move(raw)});
+            }
+        }
+    }
+
+    std::vector<azp3::WriteItem> merged_items;
+    std::vector<std::string> sorted_keys;
+    sorted_keys.reserve(buckets.size());
+    for (const auto& [k, b] : buckets) {
+        if (b.payloads_low_to_high.size() >= 2) sorted_keys.push_back(k);
+    }
+    std::sort(sorted_keys.begin(), sorted_keys.end());
+
+    for (const auto& key : sorted_keys) {
+        const auto& b = buckets.at(key);
+        try {
+            std::vector<azcf::Document> mod_docs;
+            mod_docs.reserve(b.payloads_low_to_high.size());
+            for (const auto& mp : b.payloads_low_to_high) {
+                mod_docs.push_back(azcf::parse_azcf(mp.bytes));
+            }
+
+            std::vector<uint8_t> vanilla_bytes;
+            azcf::Document base_doc;
+            if (find_vanilla_config(vanilla_rows, b.name, b.loc, vanilla_bytes)) {
+                base_doc = azcf::parse_azcf(vanilla_bytes);
+            } else {
+                base_doc = mod_docs.front();
+            }
+
+            azcf::Document merged = azcf::merge_azcf_3way(base_doc, mod_docs);
+            auto serialized = azcf::write_azcf(merged);
+            (void)azcf::parse_azcf(serialized);
+
+            merged_items.push_back({b.name, "config", b.loc.empty() ? "loc_def" : b.loc, std::move(serialized)});
+        } catch (...) {
+            // Skip non-mergeable edge-case configs gracefully
+        }
+    }
+
+    if (merged_items.empty()) {
+        if (fs::exists(merged_dir, ec)) fs::remove_all(merged_dir, ec);
+        return false;
+    }
+
+    fs::create_directories(merged_dir / "shared" / "packed_data");
+    atomic_write_bytes(merged_dir / "desc.addpack", azcf::build_merged_desc_addpack());
+    fs::path out_pack = merged_dir / "shared" / "packed_data" / "tabs_merged.flatdata";
+    azp3::write_azp3(out_pack, merged_items);
+
+    if (azp3::list_flatdata_entries(out_pack).size() != merged_items.size()) {
+        fs::remove_all(merged_dir, ec);
+        throw ModManagerError("Auto-merged .flatdata verification failed.");
+    }
+    return true;
 }
 
 uint64_t ModManager::store_size_bytes() const {
@@ -1597,6 +1783,7 @@ void ModManager::rebuild_paths_cfgpack() {
 
     std::vector<const ModRecord*> enabled_addons;
     std::unordered_set<std::string> enabled_paths_lower;
+    enabled_paths_lower.insert(to_lower(std::string("data\\addons\\") + kMergedAddonFolder));
     for (const auto& m : mods_) {
         if (m.enabled && (m.kind == "addon" || m.kind == "hybrid") && !m.addon_folder.empty()) {
             enabled_addons.push_back(&m);
@@ -1604,8 +1791,13 @@ void ModManager::rebuild_paths_cfgpack() {
         }
     }
 
+    bool has_merged_patch = sync_merged_patch(enabled_addons, base_rows);
+
     std::vector<std::pair<std::string, uint32_t>> new_rows;
     uint32_t total = static_cast<uint32_t>(enabled_addons.size());
+    if (has_merged_patch) {
+        new_rows.emplace_back(std::string("data\\addons\\") + kMergedAddonFolder, 5u + total);
+    }
     for (uint32_t i = 0; i < total; ++i) {
         uint32_t prio = 5u + (total - 1u - i);
         new_rows.emplace_back("data\\addons\\" + enabled_addons[i]->addon_folder, prio);

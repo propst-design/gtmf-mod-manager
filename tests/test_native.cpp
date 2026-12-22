@@ -1,4 +1,5 @@
 #include "../src/core/azcf.h"
+#include "../src/core/azcf_merge.h"
 #include "../src/core/azp3.h"
 #include "../src/core/mod_manager.h"
 #include "../src/core/steam_detect.h"
@@ -443,6 +444,149 @@ int main() {
         CHECK(read_text(gd / "gtmf_coop.ini").find("203.0.113.99") != std::string::npos); // User config preserved!
 
         std::cout << "  [PASS] Manual helper filtering (tiger2) and GitHub in-place mod update with .ini preservation\n";
+    }
+
+    // Test 7: 3-Way AZCF Auto-Merger (two competing vehicle mods: tiger2 + jagdtiger)
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        // Build realistic vanilla ui_params (unique col0 'techns' + non-unique col0 'managed') & ammo (named child subtrees)
+        auto make_ui_params = [](float pz6h1_armor, bool add_pz6b, bool add_jgdtgr) {
+            azcf::Document doc;
+            doc.name = "ui_params";
+            azcf::Block root; root.idx = 0; root.type = 0; root.children = {1, 2};
+            azcf::Block techns; techns.idx = 1; techns.name = "techns"; techns.type = 2; techns.fmt = "sf";
+            techns.rows.push_back({azcf::Cell::make_str("pz6h1"), azcf::Cell::make_f32(pz6h1_armor)});
+            if (add_pz6b)   techns.rows.push_back({azcf::Cell::make_str("pz6b"),   azcf::Cell::make_f32(185.0f)});
+            if (add_jgdtgr) techns.rows.push_back({azcf::Cell::make_str("jgdtgr"), azcf::Cell::make_f32(250.0f)});
+
+            // Non-unique col0 table (duplicates 'shared_grp' like vanilla ui_params/managed & qbattle/ccombat)
+            azcf::Block managed; managed.idx = 2; managed.name = "managed"; managed.type = 2; managed.fmt = "ss";
+            managed.rows.push_back({azcf::Cell::make_str("shared_grp"), azcf::Cell::make_str("pz6h1_a")});
+            managed.rows.push_back({azcf::Cell::make_str("shared_grp"), azcf::Cell::make_str("pz6h1_b")});
+            if (add_pz6b)   managed.rows.push_back({azcf::Cell::make_str("pz6b"),   azcf::Cell::make_str("tiger2_ui")});
+            if (add_jgdtgr) managed.rows.push_back({azcf::Cell::make_str("jgdtgr"), azcf::Cell::make_str("jgdtgr_ui")});
+
+            doc.blocks = {root, techns, managed};
+            return azcf::write_azcf(doc);
+        };
+
+        auto make_ammo = [](bool add_pz6b, bool add_jgdtgr) {
+            azcf::Document doc;
+            doc.name = "ammo";
+            azcf::Block root; root.idx = 0; root.type = 0; root.children = {1};
+            azcf::Block v1; v1.idx = 1; v1.name = "pz6h1"; v1.type = 1; v1.children = {2};
+            azcf::Block v1d; v1d.idx = 2; v1d.name = "default"; v1d.type = 2; v1d.fmt = "su";
+            v1d.rows.push_back({azcf::Cell::make_str("kwk36_ap"), azcf::Cell::make_u32(46)});
+            doc.blocks = {root, v1, v1d};
+
+            auto add_veh = [&](const std::string& vname, const std::string& shell, uint32_t cnt) {
+                uint32_t bi = static_cast<uint32_t>(doc.blocks.size());
+                doc.blocks[0].children.push_back(bi);
+                azcf::Block vb; vb.idx = bi; vb.name = vname; vb.type = 1; vb.children = {bi + 1};
+                azcf::Block db; db.idx = bi + 1; db.name = "default"; db.type = 2; db.fmt = "su";
+                db.rows.push_back({azcf::Cell::make_str(shell), azcf::Cell::make_u32(cnt)});
+                doc.blocks.push_back(vb);
+                doc.blocks.push_back(db);
+            };
+            if (add_pz6b)   add_veh("pz6b",   "kwk43_ap", 50);
+            if (add_jgdtgr) add_veh("jgdtgr", "pak44_ap", 22);
+            return azcf::write_azcf(doc);
+        };
+
+        // Write vanilla base tabs.flatdata
+        azp3::write_azp3(gd / "data/common/shared/packed_data/tabs.flatdata", {
+            {"ui_params", "config", "loc_def", make_ui_params(100.0f, false, false)},
+            {"ammo",      "config", "loc_def", make_ammo(false, false)},
+        });
+
+        // Build Mod 1 (Tiger II: adds pz6b + tweaks pz6h1 armor to 105)
+        fs::path m1_dir = ws.root / "mod_tiger2";
+        write_bytes(m1_dir / "desc.addpack", make_desc("Tiger II Mod", "Author A", "tiger2", 100));
+        azp3::write_azp3(m1_dir / "shared/packed_data/tabs_tiger2.flatdata", {
+            {"ui_params", "config", "loc_def", make_ui_params(105.0f, true, false)},
+            {"ammo",      "config", "loc_def", make_ammo(true, false)},
+        });
+
+        // Build Mod 2 (Jagdtiger: adds jgdtgr + tweaks pz6h1 armor to 115)
+        fs::path m2_dir = ws.root / "mod_jagdtiger";
+        write_bytes(m2_dir / "desc.addpack", make_desc("Jagdtiger Mod", "Author B", "jagdtiger", 100));
+        azp3::write_azp3(m2_dir / "shared/packed_data/tabs_jgdtgr.flatdata", {
+            {"ui_params", "config", "loc_def", make_ui_params(115.0f, false, true)},
+            {"ammo",      "config", "loc_def", make_ammo(false, true)},
+        });
+
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        auto r1 = mm.import_mod(m1_dir, true);
+        auto r2 = mm.import_mod(m2_dir, true);
+
+        // r1 sits at index 0 (higher priority: 6), r2 at index 1 (lower priority: 5), _gtmf_merged at row 0 (priority 7)!
+        auto rows = mm.get_registered_addon_paths();
+        CHECK(rows.size() >= 3);
+        CHECK(rows[0].first == "data\\addons\\_gtmf_merged" && rows[0].second == 7);
+        CHECK(rows[1].first == "data\\addons\\tiger2" && rows[1].second == 6);
+        CHECK(rows[2].first == "data\\addons\\jagdtiger" && rows[2].second == 5);
+        CHECK(mm.scan_unmanaged_mods().empty()); // _gtmf_merged never reported as unmanaged!
+
+        auto mt = mm.merged_tables();
+        CHECK(mt.size() == 2 && mt[0] == "ammo" && mt[1] == "ui_params");
+
+        // Verify merged ui_params contains BOTH pz6b AND jgdtgr, and higher-priority r1 (105.0f) won the pz6h1 tie!
+        fs::path merged_pack = gd / "data/addons/_gtmf_merged/shared/packed_data/tabs_merged.flatdata";
+        std::vector<uint8_t> ui_raw, ammo_raw;
+        CHECK(azp3::find_and_extract(merged_pack, "ui_params", "config", "loc_def", ui_raw));
+        CHECK(azp3::find_and_extract(merged_pack, "ammo", "config", "loc_def", ammo_raw));
+
+        auto ui_doc = azcf::parse_azcf(ui_raw);
+        CHECK(ui_doc.blocks[1].rows.size() == 3); // pz6h1 + jgdtgr + pz6b
+        CHECK(ui_doc.blocks[2].rows.size() == 4); // 2 vanilla shared_grp + jgdtgr + pz6b
+        float pz6h1_arm = 0.0f;
+        bool has_pz6b = false, has_jgdtgr = false;
+        for (const auto& r : ui_doc.blocks[1].rows) {
+            if (r[0].str_val == "pz6h1") pz6h1_arm = r[1].f_val;
+            if (r[0].str_val == "pz6b") has_pz6b = true;
+            if (r[0].str_val == "jgdtgr") has_jgdtgr = true;
+        }
+        CHECK(has_pz6b && has_jgdtgr && pz6h1_arm == 105.0f);
+
+        // Verify merged ammo contains BOTH pz6b AND jgdtgr child subtrees!
+        auto ammo_doc = azcf::parse_azcf(ammo_raw);
+        bool ammo_pz6b = false, ammo_jgdtgr = false;
+        for (uint32_t ci : ammo_doc.blocks[0].children) {
+            if (ammo_doc.blocks[ci].name == "pz6b") ammo_pz6b = true;
+            if (ammo_doc.blocks[ci].name == "jgdtgr") ammo_jgdtgr = true;
+        }
+        CHECK(ammo_pz6b && ammo_jgdtgr);
+
+        // Conflict analysis marks them auto_merged == true
+        auto conf = mm.analyze_addon_conflicts();
+        CHECK(conf.count(r1.id) == 1 && conf[r1.id][0].auto_merged == true);
+
+        // Move jagdtiger ABOVE tiger2 -> tie-break flips to 115.0f while STILL keeping both tanks!
+        CHECK(mm.move_mod(r2.id, -1));
+        CHECK(azp3::find_and_extract(merged_pack, "ui_params", "config", "loc_def", ui_raw));
+        ui_doc = azcf::parse_azcf(ui_raw);
+        for (const auto& r : ui_doc.blocks[1].rows) {
+            if (r[0].str_val == "pz6h1") pz6h1_arm = r[1].f_val;
+        }
+        CHECK(pz6h1_arm == 115.0f && ui_doc.blocks[1].rows.size() == 3);
+
+        // Toggle Auto-Merge OFF -> _gtmf_merged cleanly deleted & removed from paths.cfgpack
+        mm.set_auto_merge_enabled(false);
+        CHECK(!fs::exists(gd / "data/addons/_gtmf_merged"));
+        CHECK(mm.merged_tables().empty());
+
+        // Toggle back ON, then disable one mod -> _gtmf_merged auto-cleaned since no conflict remains
+        mm.set_auto_merge_enabled(true);
+        CHECK(fs::is_regular_file(merged_pack));
+        mm.disable_mod(r2.id);
+        CHECK(!fs::exists(gd / "data/addons/_gtmf_merged"));
+
+        std::cout << "  [PASS] 3-Way AZCF Auto-Merger (two vehicle mods merged, priority tie-breaks, clean toggle/cleanup)\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";

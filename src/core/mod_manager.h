@@ -60,6 +60,7 @@ struct AddonConflictInfo {
     std::string other_mod_id;
     std::string other_mod_name;
     bool this_wins = true; // true if this mod has higher priority than other_mod
+    bool auto_merged = false; // true if all shared config tables are auto-merged into _gtmf_merged
     std::vector<std::string> shared_entries; // e.g. "ui_params", "common_res_mod"
 };
 
@@ -123,8 +124,11 @@ public:
     void apply_preset(const std::string& name);
     void delete_preset(const std::string& name);
 
-    // Cross-addon .flatdata (AZP3) table conflict analysis
+    // Cross-addon .flatdata (AZP3) table conflict analysis & auto-merger
     std::unordered_map<std::string, std::vector<AddonConflictInfo>> analyze_addon_conflicts() const;
+    bool auto_merge_enabled() const { return auto_merge_enabled_; }
+    void set_auto_merge_enabled(bool enabled);
+    std::vector<std::string> merged_tables() const;
 
     // Storage & migration helpers
     uint64_t store_size_bytes() const;
@@ -140,8 +144,19 @@ private:
 
     std::vector<ModRecord> mods_;
     std::vector<PresetRecord> presets_;
+    bool auto_merge_enabled_ = true;
 
     ModRecord& get_mod_mut(const std::string& mod_id);
+    bool find_vanilla_config(
+        const std::vector<std::pair<std::string, uint32_t>>& vanilla_rows,
+        const std::string& name,
+        const std::string& loc,
+        std::vector<uint8_t>& out_bytes
+    ) const;
+    bool sync_merged_patch(
+        const std::vector<const ModRecord*>& enabled_addons,
+        const std::vector<std::pair<std::string, uint32_t>>& vanilla_rows
+    );
     void validate_game_dir() const;
     void ensure_store_dirs() const;
     void ensure_vanilla_paths_backup() const;

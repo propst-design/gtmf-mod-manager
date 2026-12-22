@@ -452,6 +452,19 @@
       <button class="btn sm" id="btnInstallCustomRepo">Install</button>
     </div>
 
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>ADDON TABLE AUTO-MERGER</span>
+        <span id="setMergeStatus" style="font-family:Consolas,monospace;color:var(--on-fg)"></span>
+      </div>
+      <div class="settings-hint">
+        Automatically 3-way merges overlapping config tables (<code>ui_params</code>, <code>qbattle</code>, <code>common_res_mod</code>, <code>ammo</code>, <code>div_units_*</code>, etc.) into a virtual compatibility patch (<code>_gtmf_merged</code>) so multiple vehicle &amp; unit mods work together.
+      </div>
+      <div class="settings-btns">
+        <button class="btn sm" id="btnToggleAutoMerge">Auto-Merge: ON</button>
+      </div>
+    </div>
+
     <div class="modal-actions">
       <button class="btn primary" id="btnCatalogClose">Done</button>
     </div>
@@ -492,6 +505,19 @@
       </div>
     </div>
 
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>ADDON TABLE AUTO-MERGER</span>
+        <span id="setMergeStatus" style="font-family:Consolas,monospace;color:var(--on-fg)"></span>
+      </div>
+      <div class="settings-hint">
+        Automatically 3-way merges overlapping config tables (<code>ui_params</code>, <code>qbattle</code>, <code>common_res_mod</code>, <code>ammo</code>, <code>div_units_*</code>, etc.) into a virtual compatibility patch (<code>_gtmf_merged</code>) so multiple vehicle &amp; unit mods work together.
+      </div>
+      <div class="settings-btns">
+        <button class="btn sm" id="btnToggleAutoMerge">Auto-Merge: ON</button>
+      </div>
+    </div>
+
     <div class="modal-actions">
       <button class="btn primary" id="btnSettingsClose">Done</button>
     </div>
@@ -504,6 +530,19 @@
     <h3 id="modalTitle"></h3>
     <p id="modalBody"></p>
     <input type="text" id="modalInput" style="display:none" placeholder="e.g. Co-op Night">
+    <div class="settings-section">
+      <div class="settings-label">
+        <span>ADDON TABLE AUTO-MERGER</span>
+        <span id="setMergeStatus" style="font-family:Consolas,monospace;color:var(--on-fg)"></span>
+      </div>
+      <div class="settings-hint">
+        Automatically 3-way merges overlapping config tables (<code>ui_params</code>, <code>qbattle</code>, <code>common_res_mod</code>, <code>ammo</code>, <code>div_units_*</code>, etc.) into a virtual compatibility patch (<code>_gtmf_merged</code>) so multiple vehicle &amp; unit mods work together.
+      </div>
+      <div class="settings-btns">
+        <button class="btn sm" id="btnToggleAutoMerge">Auto-Merge: ON</button>
+      </div>
+    </div>
+
     <div class="modal-actions">
       <button class="btn" id="modalCancel">Cancel</button>
       <button class="btn primary" id="modalConfirm">Confirm</button>
@@ -526,6 +565,8 @@ let state = {
   default_store_dir: "",
   store_is_custom: false,
   store_size_bytes: 0,
+  auto_merge_enabled: true,
+  merged_tables: [],
   running_processes: [],
   mods: [],
   unmanaged: [],
@@ -627,6 +668,18 @@ function render() {
   document.getElementById("btnSetResetStore").disabled = locked || !state.game_dir || !state.store_is_custom;
   document.getElementById("btnSetOpenGame").disabled = !state.game_dir;
   document.getElementById("btnSetOpenStore").disabled = !state.store_dir;
+
+  const amOn = state.auto_merge_enabled !== false;
+  const mt = state.merged_tables || [];
+  const amBtn = document.getElementById("btnToggleAutoMerge");
+  amBtn.textContent = amOn ? "Auto-Merge: ON" : "Auto-Merge: OFF";
+  amBtn.className = amOn ? "btn primary sm" : "btn sm";
+  amBtn.disabled = locked || !state.game_dir;
+  const amStat = document.getElementById("setMergeStatus");
+  amStat.textContent = amOn
+    ? (mt.length > 0 ? `${mt.length} table(s) merged` : "Active (no overlaps)")
+    : "Disabled";
+  amStat.style.color = amOn ? "var(--on-fg)" : "var(--dim)";
   const ubanner = document.getElementById("updateBanner");
   const ubtn = document.getElementById("btnApplyUpdate");
   if (state.update && state.update.available) {
@@ -699,14 +752,22 @@ function render() {
       badges += `<span class="badge warn" title="Files were changed outside Mod Manager. Click Repair to resync.">${label}</span>`;
     }
     if (m.conflicts && m.conflicts.length > 0) {
+      const allMerged = m.conflicts.every((c) => c.auto_merged);
       const winsAll = m.conflicts.every((c) => c.this_wins);
-      const tip = m.conflicts.map((c) => {
-        const verb = c.this_wins ? "Overrides" : "Overridden by";
-        return `${verb} ${c.other_mod_name}: ${c.shared_entries.slice(0, 6).join(", ")}${c.shared_entries.length > 6 ? " ..." : ""}`;
-      }).join("\n");
-      const cls = winsAll ? "conflict-win" : "conflict-lose";
-      const lbl = winsAll ? "OVERRIDES" : "OVERRIDDEN";
-      badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${lbl}</span>`;
+      if (allMerged) {
+        const tip = m.conflicts.map((c) =>
+          `Auto-merged with ${c.other_mod_name}: ${c.shared_entries.slice(0, 8).join(", ")}${c.shared_entries.length > 8 ? " ..." : ""} (${c.this_wins ? "this mod wins ties" : c.other_mod_name + " wins ties"})`
+        ).join("\n");
+        badges += `<span class="badge conflict-win" title="${escapeHtml(tip)}">AUTO-MERGED</span>`;
+      } else {
+        const tip = m.conflicts.map((c) => {
+          const verb = c.this_wins ? "Overrides" : "Overridden by";
+          return `${verb} ${c.other_mod_name}: ${c.shared_entries.slice(0, 6).join(", ")}${c.shared_entries.length > 6 ? " ..." : ""}`;
+        }).join("\n");
+        const cls = winsAll ? "conflict-win" : "conflict-lose";
+        const lbl = winsAll ? "OVERRIDES" : "OVERRIDDEN";
+        badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${lbl}</span>`;
+      }
     }
 
     const parts = [];
@@ -886,6 +947,9 @@ document.getElementById("btnSetOpenGame").onclick = () => post({ cmd: "open_game
 document.getElementById("btnSetChangeStore").onclick = () => post({ cmd: "pick_store_dir" });
 document.getElementById("btnSetOpenStore").onclick = () => post({ cmd: "open_store_dir" });
 document.getElementById("btnSetResetStore").onclick = () => post({ cmd: "reset_store_dir" });
+document.getElementById("btnToggleAutoMerge").onclick = () => {
+  post({ cmd: "set_auto_merge", enabled: state.auto_merge_enabled === false });
+};
 document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
 document.getElementById("btnApplyUpdate").onclick = () => post({ cmd: "apply_update" });
 document.getElementById("btnReleaseNotes").onclick = () => post({ cmd: "open_release_notes" });

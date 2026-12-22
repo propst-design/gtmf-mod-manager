@@ -41,6 +41,7 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    /Ithird_party /Ithird_party\webview2 ^
    /Fo:build\ /Fe:build\GTMF-Mod-Manager.exe ^
    src\core\azcf.cpp ^
+   src\core\azcf_merge.cpp ^
    src\core\azp3.cpp ^
    src\core\process_guard.cpp ^
    src\core\steam_detect.cpp ^
@@ -60,6 +61,7 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    /Fo:build\tests\ /Fe:build\test_native.exe ^
    tests\test_native.cpp ^
    build\azcf.obj ^
+   build\azcf_merge.obj ^
    build\azp3.obj ^
    build\process_guard.obj ^
    build\steam_detect.obj ^

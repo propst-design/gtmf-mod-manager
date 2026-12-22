@@ -562,6 +562,8 @@ struct AppHost {
             {"default_store_dir", default_store_dir().u8string()},
             {"store_is_custom", custom_store_dirs.count(steam_app_id) > 0},
             {"store_size_bytes", manager ? manager->store_size_bytes() : 0ull},
+            {"auto_merge_enabled", manager ? manager->auto_merge_enabled() : true},
+            {"merged_tables", manager ? manager->merged_tables() : std::vector<std::string>{}},
             {"running_processes", gtmf::proc::get_running_game_processes()},
             {"mods", json::array()},
             {"unmanaged", json::array()},
@@ -596,6 +598,7 @@ struct AppHost {
                         {"other_mod_id", ci.other_mod_id},
                         {"other_mod_name", ci.other_mod_name},
                         {"this_wins", ci.this_wins},
+                        {"auto_merged", ci.auto_merged},
                         {"shared_entries", ci.shared_entries},
                     });
                 }
@@ -855,6 +858,15 @@ struct AppHost {
                 custom_store_dirs.erase(steam_app_id);
                 save_config();
                 push_state("Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
+            } else if (cmd == "set_auto_merge") {
+                bool on = req.at("enabled").get<bool>();
+                manager->set_auto_merge_enabled(on);
+                auto mt = manager->merged_tables();
+                push_state(
+                    on ? ("Auto-Merge enabled (" + std::to_string(mt.size()) + " shared table(s) merged).")
+                       : "Auto-Merge disabled (standard top-priority override active).",
+                    "ok"
+                );
             } else if (cmd == "launch_game") {
                 // Prefer Steam URI so Steam Overlay & Cloud Saves work; fallback to starter_x64.exe
                 std::wstring uri = L"steam://rungameid/" + utf8_to_wide(steam_app_id);
