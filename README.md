@@ -1,6 +1,9 @@
 # Graviteam Tactics — Mod Manager
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) ![Status: Early WIP](https://img.shields.io/badge/Status-Early%20WIP-orange.svg)
+
+> [!WARNING]
+> **Early Work-in-Progress (WIP):** Both GTMF Mod Manager and the mods in its catalog are in active early development. Expect rough edges, bugs, and frequent updates as features are tested and refined. Please report issues on the [Issues](https://github.com/propst-design/gtmf-mod-manager/issues) page.
 
 A fast, zero-dependency, native Windows mod manager for **Graviteam Tactics: Mius-Front** *(and **Tank Warfare: Tunisia 1943**)*.
 

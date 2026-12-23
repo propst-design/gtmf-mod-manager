@@ -7,7 +7,7 @@
       "name": "GTMF 2-Player Co-op Mod",
       "kind": "dll",
       "author": "propst-design",
-      "description": "Deterministic 2-player lockstep Co-op (Campaign & Quick Battle) with F6 in-game menu and diegetic tactical markers."
+      "description": "[Early WIP] Deterministic 2-player lockstep Co-op (Campaign & Quick Battle) with F6 in-game menu and diegetic tactical markers."
     },
     {
       "id": "gtmf_trench_dig",
@@ -15,7 +15,7 @@
       "name": "GTMF Live Trench Digging & Combat Engineering",
       "kind": "dll",
       "author": "propst-design",
-      "description": "Mid-battle 2-stage infantry trench digging, AT/field gun emplacements, and armored vehicle hull-down scrapes (Alt+D) for Single-Player & Co-op."
+      "description": "[Early WIP] Mid-battle 2-stage infantry trench digging, AT/field gun emplacements, and armored vehicle hull-down scrapes (Alt+D) for Single-Player & Co-op."
     },
     {
       "id": "tiger2",
@@ -23,7 +23,7 @@
       "name": "Tiger II (Pz.Kpfw. VI Ausf. B) Mod",
       "kind": "addon",
       "author": "propst-design",
-      "description": "Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units."
+      "description": "[Early WIP] Playable Henschel-turret Tiger II heavy tank with custom 3D model, armor map, 8.8 cm KwK 43 L/71, and campaign/skirmish units."
     },
     {
       "id": "gore_mod",
@@ -31,7 +31,7 @@
       "name": "Grounded Blood & Heavy HE Gore Overhaul",
       "kind": "addon",
       "author": "propst-design",
-      "description": "6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe."
+      "description": "[Early WIP] 6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe."
     },
     {
       "id": "gtmf_tactical_qol",
@@ -39,7 +39,7 @@
       "name": "GTMF Tactical QoL Overlay",
       "kind": "plugin",
       "author": "propst-design",
-      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, fog-of-war-gated Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles (Dienstglas 6x30, B6x30, TZF 9b/12, TMFD-7). Works in SP & Co-op."
+      "description": "[Early WIP] Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, fog-of-war-gated Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles (Dienstglas 6x30, B6x30, TZF 9b/12, TMFD-7). Works in SP & Co-op."
     },
     {
       "id": "battlefield_fx",
@@ -47,7 +47,7 @@
       "name": "Battlefield Smoke, Dust & Persistent Scars",
       "kind": "addon",
       "author": "propst-design",
-      "description": "Heavier lingering muzzle-blast dust, towering burning-wreck oil smoke plumes & sparks, persistent crater soot & blast scorch marks (40-60 min), and richer night muzzle/flare glow. 100% Co-op lockstep-safe and 3-way auto-mergeable with gore_mod."
+      "description": "[Early WIP] Heavier lingering muzzle-blast dust, towering burning-wreck oil smoke plumes & sparks, persistent crater soot & blast scorch marks (40-60 min), and richer night muzzle/flare glow. 100% Co-op lockstep-safe and 3-way auto-mergeable with gore_mod."
     }
   ]
 }
