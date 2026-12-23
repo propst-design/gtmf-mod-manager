@@ -39,7 +39,15 @@
       "name": "GTMF Tactical QoL Overlay",
       "kind": "plugin",
       "author": "propst-design",
-      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), and Camera Bookmarks (Ctrl+Alt+1..4). Works in SP & Co-op."
+      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, Battle Event Feed, HQ Command-Link Visualizer, and WW2 Binocular Reticle. Works in SP & Co-op."
+    },
+    {
+      "id": "battlefield_fx",
+      "repo": "propst-design/gtmf-battlefield-fx",
+      "name": "Battlefield Smoke, Dust & Persistent Scars",
+      "kind": "addon",
+      "author": "propst-design",
+      "description": "Heavier lingering muzzle-blast dust, towering burning-wreck oil smoke plumes & sparks, persistent crater soot & blast scorch marks (40-60 min), and richer night muzzle/flare glow. 100% Co-op lockstep-safe and 3-way auto-mergeable with gore_mod."
     }
   ]
 }
