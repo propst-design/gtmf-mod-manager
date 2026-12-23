@@ -32,6 +32,14 @@
       "kind": "addon",
       "author": "propst-design",
       "description": "6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe."
+    },
+    {
+      "id": "gtmf_tactical_qol",
+      "repo": "propst-design/gtmf-tactical-qol",
+      "name": "GTMF Tactical QoL Overlay",
+      "kind": "plugin",
+      "author": "propst-design",
+      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), and Camera Bookmarks (Ctrl+Alt+1..4). Works in SP & Co-op."
     }
   ]
 }
