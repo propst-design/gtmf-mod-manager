@@ -12,10 +12,10 @@
     {
       "id": "gtmf_trench_dig",
       "repo": "propst-design/gtmf-trench-dig",
-      "name": "GTMF Trench Digging Mod",
+      "name": "GTMF Live Trench Digging & Combat Engineering",
       "kind": "dll",
       "author": "propst-design",
-      "description": "Mid-battle 2-stage infantry trench digging (hasty foxholes to full prepared trenches) for Single-Player & Co-op."
+      "description": "Mid-battle 2-stage infantry trench digging, AT/field gun emplacements, and armored vehicle hull-down scrapes (Alt+D) for Single-Player & Co-op."
     },
     {
       "id": "tiger2",
@@ -39,7 +39,7 @@
       "name": "GTMF Tactical QoL Overlay",
       "kind": "plugin",
       "author": "propst-design",
-      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, Battle Event Feed, HQ Command-Link Visualizer, and WW2 Binocular Reticle. Works in SP & Co-op."
+      "description": "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, fog-of-war-gated Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles (Dienstglas 6x30, B6x30, TZF 9b/12, TMFD-7). Works in SP & Co-op."
     },
     {
       "id": "battlefield_fx",
