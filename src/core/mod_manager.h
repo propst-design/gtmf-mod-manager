@@ -57,6 +57,13 @@ struct ModRecord {
     std::string source_note;
     std::string source_repo;   // optional GitHub owner/repo for 1-click updates
     std::string installed_tag; // optional release tag (e.g. "v0.1.1")
+    std::string description;   // optional, from gtmf_mod.json
+};
+
+struct ModFileInfo {
+    std::string path; // relative to the game folder
+    uint64_t size = 0;
+    bool is_config = false; // user-editable settings file kept across updates
 };
 
 struct DetectedMod {
@@ -159,6 +166,12 @@ public:
     // Universal Plugin Loader (dbghelp.dll -> gtmf_plugins/) status
     bool plugin_loader_active() const;
     int enabled_plugin_count() const;
+
+    // Details panel: files a mod ships, where to browse them, and its editable settings files.
+    // config_file_path only accepts settings files that belong to the mod.
+    std::vector<ModFileInfo> list_mod_files(const std::string& mod_id) const;
+    std::filesystem::path mod_browse_dir(const std::string& mod_id) const;
+    std::filesystem::path config_file_path(const std::string& mod_id, const std::string& rel) const;
 
     // Storage & migration helpers
     uint64_t store_size_bytes() const;

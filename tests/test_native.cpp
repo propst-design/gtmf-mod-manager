@@ -1147,6 +1147,45 @@ int main() {
         std::cout << "  [PASS] Insert-at-position load-order moves\n";
     }
 
+    // Test 15: Mod details (description, file list, settings file lookup)
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+        auto idle = []() { return std::vector<std::string>{}; };
+        ModManager mm(gd, st, idle);
+        std::string mf = R"({"id":"info","name":"Info","version":"v1","description":"What it does"})";
+        fs::path z = ws.root / "info.zip";
+        write_zip(z, {
+            {"gtmf_mod.json", std::vector<uint8_t>(mf.begin(), mf.end())},
+            {"info.dll", {'D', 'L', 'L'}},
+            {"info.ini", {'a'}},
+        });
+        auto rec = mm.import_mod(z, false);
+        CHECK(rec.description == "What it does");
+        ModManager reloaded(gd, st, idle);
+        CHECK(reloaded.get_mod("info").description == "What it does");
+
+        auto files = mm.list_mod_files("info");
+        CHECK(files.size() == 2);
+        for (const auto& f : files) {
+            CHECK(f.is_config == (f.path == "info.ini"));
+            CHECK(f.size == (f.path == "info.ini" ? 1u : 3u));
+        }
+        CHECK(mm.config_file_path("info", "info.ini") == mm.mod_stage_dir("info") / "root" / "info.ini");
+        mm.enable_mod("info");
+        CHECK(mm.config_file_path("info", "info.ini") == mm.game_dir() / "info.ini");
+        CHECK(fs::equivalent(mm.mod_browse_dir("info"), gd));
+        for (const char* bad : {"info.dll", "..\\outside.ini", "other.ini"}) {
+            bool refused = false;
+            try { mm.config_file_path("info", bad); } catch (const ModManagerError&) { refused = true; }
+            CHECK(refused);
+        }
+        std::cout << "  [PASS] Mod details, file list, and settings file lookup\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

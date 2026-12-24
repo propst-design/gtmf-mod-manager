@@ -29,6 +29,7 @@ struct ClassifiedPackage {
     std::string name;
     std::string authors;
     std::string version;
+    std::string description;
     fs::path addon_src; // empty if no addon
     std::unordered_map<std::string, fs::path> root_files_map;
 };
@@ -296,6 +297,7 @@ struct ModManifestMeta {
     std::string name;
     std::string author;
     std::string version;
+    std::string description;
     std::string kind;
     std::string addon_folder;
 };
@@ -315,6 +317,7 @@ ModManifestMeta read_mod_manifest(const fs::path& dir) {
         if (j.contains("author") && j["author"].is_string()) meta.author = j["author"].get<std::string>();
         else if (j.contains("authors") && j["authors"].is_string()) meta.author = j["authors"].get<std::string>();
         meta.version = j.value("version", "");
+        if (j.contains("description") && j["description"].is_string()) meta.description = j["description"].get<std::string>();
         meta.kind = to_lower(j.value("kind", ""));
         meta.addon_folder = j.value("addon_folder", "");
     } catch (...) {
@@ -365,6 +368,7 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
         if (!manifest.name.empty()) pkg.name = manifest.name;
         if (!manifest.author.empty()) pkg.authors = manifest.author;
         if (!manifest.version.empty()) pkg.version = manifest.version;
+        pkg.description = manifest.description;
         if (!manifest.id.empty()) pkg.suggested_id = slugify(manifest.id, pkg.suggested_id);
         if (!manifest.addon_folder.empty() && !pkg.addon_src.empty()) {
             pkg.addon_folder_hint = slugify(manifest.addon_folder, pkg.addon_folder_hint);
@@ -530,6 +534,7 @@ json mod_to_json(const ModRecord& m) {
         {"source_note", m.source_note},
         {"source_repo", m.source_repo},
         {"installed_tag", m.installed_tag},
+        {"description", m.description},
     };
 }
 
@@ -549,6 +554,7 @@ ModRecord mod_from_json(const json& j) {
     m.source_note = j.value("source_note", "");
     m.source_repo = j.value("source_repo", "");
     m.installed_tag = j.value("installed_tag", "");
+    m.description = j.value("description", "");
     return m;
 }
 
@@ -1093,6 +1099,7 @@ ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after,
         rec.root_files = root_files;
         rec.added_at = now_iso();
         rec.source_note = src.filename().u8string();
+        rec.description = cls.description;
         mods_.push_back(rec);
         save_state();
 
@@ -1173,6 +1180,7 @@ ModRecord ModManager::install_or_update_from_github(
             rec.source_note = "GitHub: " + source_repo;
             rec.source_repo = source_repo;
             rec.installed_tag = release_tag;
+            rec.description = cls.description;
             mods_.push_back(rec);
             save_state();
             if (enable_if_new) return enable_mod(rec.id);
@@ -1274,6 +1282,7 @@ ModRecord ModManager::replace_payload(
     mod.source_repo = source_repo;
     mod.installed_tag = installed_tag;
     mod.source_note = source_note;
+    mod.description = cls.description;
     save_state();
 
     if (was_enabled) return enable_mod(mod_id);
@@ -1914,6 +1923,49 @@ bool ModManager::sync_merged_patch(
         throw ModManagerError("Auto-merged .flatdata verification failed.");
     }
     return true;
+}
+
+std::vector<ModFileInfo> ModManager::list_mod_files(const std::string& mod_id) const {
+    const ModRecord& mod = get_mod(mod_id);
+    const fs::path stage = mod_stage_dir(mod.id);
+    std::vector<ModFileInfo> out;
+    std::error_code ec;
+    auto add = [&](const fs::path& base, const std::string& prefix, bool root) {
+        if (!fs::is_directory(base, ec)) return;
+        for (const auto& rel : iter_files_rel(base)) {
+            auto size = fs::file_size(base / fs::u8path(rel), ec);
+            out.push_back({prefix + rel, ec ? 0 : static_cast<uint64_t>(size), root && has_extension_in(rel, kUserConfigExts)});
+        }
+    };
+    add(stage / "root", "", true);
+    add(stage / "addon", "data/addons/" + mod.addon_folder + "/", false);
+    return out;
+}
+
+fs::path ModManager::mod_browse_dir(const std::string& mod_id) const {
+    const ModRecord& mod = get_mod(mod_id);
+    std::error_code ec;
+    if (mod.enabled) {
+        fs::path dir = !mod.addon_folder.empty() ? addons_dir() / fs::u8path(mod.addon_folder)
+            : !mod.root_files.empty() ? (game_dir_ / fs::u8path(mod.root_files.front())).parent_path()
+            : game_dir_;
+        if (fs::is_directory(dir, ec)) return dir;
+    }
+    return mod_stage_dir(mod.id);
+}
+
+fs::path ModManager::config_file_path(const std::string& mod_id, const std::string& rel) const {
+    const ModRecord& mod = get_mod(mod_id);
+    std::error_code ec;
+    if (has_extension_in(rel, kUserConfigExts) &&
+        std::find(mod.root_files.begin(), mod.root_files.end(), rel) != mod.root_files.end()) {
+        // While enabled the game reads the live copy, and disabling syncs it back to the library
+        fs::path live = game_dir_ / fs::u8path(rel);
+        if (mod.enabled && fs::is_regular_file(live, ec)) return live;
+        fs::path staged = mod_stage_dir(mod.id) / "root" / fs::u8path(rel);
+        if (fs::is_regular_file(staged, ec)) return staged;
+    }
+    throw ModManagerError("Settings file not found: " + rel);
 }
 
 uint64_t ModManager::store_size_bytes() const {

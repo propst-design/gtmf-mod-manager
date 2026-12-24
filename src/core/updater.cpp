@@ -641,6 +641,16 @@ CatalogModEntry fetch_repo_mod_release(const CatalogModEntry& base_entry) {
         out.release_checked = true;
         out.latest_tag = j.value("tag_name", "");
         out.html_url = j.value("html_url", "https://github.com/" + out.repo + "/releases");
+        if (j.contains("body") && j["body"].is_string()) {
+            out.release_notes = j["body"].get<std::string>();
+            constexpr size_t kMaxNotes = 6000;
+            if (out.release_notes.size() > kMaxNotes) {
+                size_t n = kMaxNotes;
+                while (n > 0 && (static_cast<unsigned char>(out.release_notes[n]) & 0xC0) == 0x80) --n; // keep UTF-8 whole
+                out.release_notes.resize(n);
+                out.release_notes += "...";
+            }
+        }
         if (out.name.empty() || out.name == out.repo) {
             std::string rname = j.value("name", "");
             if (!rname.empty()) out.name = rname;

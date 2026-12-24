@@ -181,6 +181,23 @@
   .dl-bar.unknown .dl-fill { width: 30%; animation: dl-slide 1.2s ease-in-out infinite alternate; }
   @keyframes dl-slide { from { margin-left: 0; } to { margin-left: 70%; } }
 
+  /* Mod details */
+  .mod-info { cursor: pointer; }
+  button.mod-name { padding: 0; border: none; background: transparent; font-family: inherit; text-align: left; cursor: pointer; }
+  .mod-info:hover button.mod-name { text-decoration: underline; }
+  button.mod-name:focus-visible { outline: 2px solid var(--on-fg); outline-offset: 2px; }
+  #detailsModal { user-select: text; }
+  .details-meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+  .details-desc { font-size: 13px; line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; user-select: text; }
+  .details-sec { margin-bottom: 14px; }
+  .details-sec h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--text); }
+  .details-sec p { margin: 0 0 6px; color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+  .details-sec code { font-family: Consolas, monospace; font-size: 11.5px; }
+  .details-sec summary { cursor: pointer; font-size: 12.5px; font-weight: 700; }
+  .details-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12px; }
+  .details-row span:first-child { font-family: Consolas, monospace; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+  .details-row span:last-child { color: var(--muted); flex-shrink: 0; }
+
   /* Mod sections & drag-to-reorder */
   .section-head { padding: 4px 2px 0; font-size: 11.5px; font-weight: 700; color: var(--muted); }
   .section-head span { font-weight: 500; }
@@ -701,7 +718,7 @@
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.9.1</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.10.0</button>
     </div>
   </footer>
 </div>
@@ -743,6 +760,20 @@
       <button class="btn primary" id="btnCatalogClose" data-i18n="btn_done">Done</button>
     </div>
     <div class="modal-resize-handle" data-resize-target="catalogModal" title="Drag to resize (double-click to reset)"></div>
+  </div>
+</div>
+
+<!-- Mod Details Modal -->
+<div class="modal-backdrop" id="detailsBackdrop">
+  <div class="modal wide" id="detailsModal" role="dialog" aria-modal="true" aria-labelledby="detailsTitle">
+    <h3 id="detailsTitle"></h3>
+    <div class="details-meta" id="detailsMeta"></div>
+    <div class="modal-scroll" id="detailsBody"></div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn" id="btnDetailsFolder" data-i18n="details_open_folder">Open Folder</button>
+      <button class="btn" id="btnDetailsGitHub" data-i18n="catalog_github_btn">GitHub</button>
+      <button class="btn primary" id="btnDetailsClose" data-i18n="btn_close">Close</button>
+    </div>
   </div>
 </div>
 
@@ -932,7 +963,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.9.1",
+  app_version: "1.10.0",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -1197,6 +1228,23 @@ function renderPresets(busy) {
   }).join("");
 }
 
+// File work the host is doing in the background. Quick jobs finish before the indicator appears,
+// so ordinary toggles do not flicker; clicks made meanwhile are queued by the host.
+let activeJob = null;
+let jobTimer = 0;
+function onJobMessage(data) {
+  clearTimeout(jobTimer);
+  if (data) {
+    jobTimer = setTimeout(() => {
+      activeJob = data;
+      render();
+    }, 200);
+  } else if (activeJob) {
+    activeJob = null;
+    render();
+  }
+}
+
 let download = { got: 0, total: 0 };
 let downloadKey = "";
 function renderDownload() {
@@ -1215,15 +1263,19 @@ function renderDownload() {
     : total > 0 && got >= total ? t("dl_installing", { name })
     : total > 0 ? t("dl_progress", { name, pct, got: formatBytes(got), total: formatBytes(total) })
     : t("dl_progress_unknown", { name, got: formatBytes(got) });
+  const installing = !!activeJob && activeJob.key === "job_installing";
+  if (activeJob) text = t(activeJob.key, activeJob.params || {});
   if (cat.batch_updating) text = `${cat.batch_current}/${cat.batch_total}  •  ${text}`;
   document.querySelectorAll(".dl-bar").forEach((bar) => {
-    bar.classList.toggle("active", !!cat.installing);
-    bar.classList.toggle("unknown", !total);
+    bar.classList.toggle("active", !!cat.installing || !!activeJob);
+    bar.classList.toggle("unknown", !total || !!activeJob);
+    // Files are already being swapped in: only the rest of a batch can still be cancelled
+    bar.querySelector(".dl-cancel").style.display = !cat.installing || (installing && !cat.batch_updating) ? "none" : "";
     bar.querySelector(".dl-text").textContent = text;
-    bar.querySelector(".dl-fill").style.width = total > 0 ? pct + "%" : "";
+    bar.querySelector(".dl-fill").style.width = total > 0 && !activeJob ? pct + "%" : "";
     const track = bar.querySelector(".dl-track");
-    track.setAttribute("aria-label", name);
-    if (total > 0) track.setAttribute("aria-valuenow", String(pct));
+    track.setAttribute("aria-label", text);
+    if (total > 0 && !activeJob) track.setAttribute("aria-valuenow", String(pct));
     else track.removeAttribute("aria-valuenow");
   });
 }
@@ -1258,7 +1310,7 @@ function render() {
   applyStaticI18n();
   const locked = state.running_processes && state.running_processes.length > 0;
   const catState = state.catalog || { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] };
-  const busy = locked || catState.installing || catState.batch_updating;
+  const busy = locked || catState.installing || catState.batch_updating || !!activeJob;
   const updatableMods = (state.mods || []).filter((m) => m.update_available && m.update_repo);
 
   document.getElementById("gameTitle").textContent = (state.game_title || "GRAVITEAM TACTICS: MIUS-FRONT").toUpperCase();
@@ -1296,7 +1348,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.9.1");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.10.0");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1392,13 +1444,20 @@ function render() {
   // Mod list
   endReorder();
   const list = document.getElementById("modList");
-  const focused = list.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  if (list.contains(document.activeElement)) keepFocus = { ...document.activeElement.dataset };
+  else if (document.activeElement !== document.body) keepFocus = null;
+  const focused = keepFocus;
   if (!state.game_dir) {
     list.innerHTML = `
       <div class="empty-state">
         <h2>${escapeHtml(t("empty_no_game_title"))}</h2>
         <p>${t("empty_no_game_body")}</p>
       </div>`;
+    return;
+  }
+
+  if (state.loading) {
+    list.innerHTML = `<div class="empty-state"><p>${escapeHtml(t("list_loading"))}</p></div>`;
     return;
   }
 
@@ -1491,9 +1550,9 @@ function render() {
         <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
           ${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}
         </button>
-        <div class="mod-info">
+        <div class="mod-info" data-details="${escapeHtml(m.id)}">
           <div class="mod-title-row">
-            <span class="mod-name">${escapeHtml(m.name)}</span>
+            <button class="mod-name" data-act="details" data-id="${escapeHtml(m.id)}" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</button>
             ${badges}
           </div>
           <div class="mod-meta">${escapeHtml(parts.join("  •  ") || m.id)}</div>
@@ -1510,10 +1569,15 @@ function render() {
   if (focused && focused.act) {
     // Keep keyboard focus on the same mod after the list is rebuilt
     const mine = [...list.querySelectorAll("button[data-act]")].filter((b) => b.dataset.id === focused.id && !b.disabled);
-    const target = mine.find((b) => b.dataset.act === focused.act) || mine[0];
-    if (target) target.focus({ preventScroll: true });
+    const target = mine.find((b) => b.dataset.act === focused.act) || (busy ? null : mine.find((b) => b.dataset.act !== "details"));
+    if (target) {
+      target.focus({ preventScroll: true });
+      keepFocus = null;
+    }
   }
 }
+
+let keepFocus = null; // list button to refocus once it is enabled again
 
 const isAddonMod = (m) => m.kind === "addon" || m.kind === "hybrid";
 
@@ -1652,10 +1716,16 @@ function renderCatalog(locked, busy, updatableMods) {
 // Mod card event delegation
 document.getElementById("modList").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-act]");
-  if (!btn || btn.disabled) return;
+  if (!btn) {
+    const info = e.target.closest("[data-details]");
+    if (info) openDetails(info.dataset.details);
+    return;
+  }
+  if (btn.disabled) return;
   const act = btn.dataset.act;
   const id = btn.dataset.id;
-  if (act === "toggle") post({ cmd: "toggle", id });
+  if (act === "details") openDetails(id);
+  else if (act === "toggle") post({ cmd: "toggle", id });
   else if (act === "repair") post({ cmd: "repair", id });
   else if (act === "update") post({ cmd: "install_github_mod", repo: btn.dataset.repo, id });
   else if (act === "up" || act === "down") {
@@ -1671,6 +1741,90 @@ document.getElementById("modList").addEventListener("click", (e) => {
       onConfirm: () => post({ cmd: "remove", id }),
     });
   }
+});
+
+// Mod details
+let detailsId = "";
+function closeDetails() {
+  detailsId = "";
+  document.getElementById("detailsBackdrop").classList.remove("active");
+}
+function openDetails(id) {
+  detailsId = id;
+  renderDetails(null);
+  document.getElementById("detailsBackdrop").classList.add("active");
+  document.getElementById("btnDetailsClose").focus();
+  post({ cmd: "mod_details", id });
+}
+
+// Small, safe subset of Markdown for release notes: everything is escaped before tags are added
+function notesHtml(md) {
+  return md.replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "").split("\n").map((raw) => {
+    let line = escapeHtml(raw.trim());
+    if (!line) return "";
+    const heading = /^#{1,6}\s+/.test(line);
+    line = line.replace(/^#{1,6}\s+/, "").replace(/^[*-]\s+/, "• ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+    return `<p>${heading ? `<b>${line}</b>` : line}</p>`;
+  }).join("");
+}
+
+function renderDetails(d) {
+  if (!detailsId || (d && d.id !== detailsId)) return;
+  const m = state.mods.find((x) => x.id === detailsId);
+  if (!m) return closeDetails();
+  document.getElementById("detailsTitle").textContent = m.name;
+  const meta = [m.version, m.authors, t("kind_" + m.kind)];
+  if (d) {
+    meta.push(formatBytes(d.total_size));
+    const added = d.added_at ? new Date(d.added_at) : null;
+    if (added && !isNaN(added)) meta.push(t("details_added", { date: added.toLocaleDateString(resolveLang()) }));
+  }
+  document.getElementById("detailsMeta").textContent = meta.filter(Boolean).join("  •  ");
+  const gh = document.getElementById("btnDetailsGitHub");
+  gh.style.display = d && d.url ? "" : "none";
+  gh.onclick = () => post({ cmd: "open_url", url: d.url });
+  const body = document.getElementById("detailsBody");
+  if (!d) {
+    body.innerHTML = `<p>${escapeHtml(t("crash_files_loading"))}</p>`;
+    return;
+  }
+
+  const section = (title, inner) => `<div class="details-sec"><h4>${escapeHtml(title)}</h4>${inner}</div>`;
+  let html = d.description ? `<div class="details-desc">${escapeHtml(d.description)}</div>` : "";
+  if (m.conflicts && m.conflicts.length > 0) {
+    html += section(t("details_conflicts"), m.conflicts.map((x) => {
+      const entries = x.shared_entries.slice(0, 12).join(", ") +
+        (x.shared_entries.length > 12 ? " " + t("more_items", { n: x.shared_entries.length - 12 }) : "");
+      const other = x.other_mod_name;
+      const key = x.auto_merged ? "details_conflict_merged" : x.this_wins ? "details_conflict_wins" : "details_conflict_loses";
+      return `<p>${escapeHtml(t(key, { other, entries, winner: x.this_wins ? m.name : other }))}</p>`;
+    }).join(""));
+  }
+  const configs = d.files.filter((f) => f.config);
+  if (configs.length > 0) {
+    html += section(t("details_settings"), configs.map((f) => `
+      <div class="details-row"><span>${escapeHtml(f.path)}</span>
+      <button class="btn sm" data-edit="${escapeHtml(f.path)}">${escapeHtml(t("details_edit"))}</button></div>`).join(""));
+  }
+  if (d.notes && d.notes.trim()) html += section(t("details_notes", { tag: d.notes_tag }), notesHtml(d.notes));
+  const hidden = d.file_count - d.files.length;
+  html += `<details class="details-sec"><summary>${escapeHtml(t("details_files", { n: d.file_count }))}</summary>` +
+    d.files.map((f) => `<div class="details-row"><span>${escapeHtml(f.path)}</span><span>${formatBytes(f.size)}</span></div>`).join("") +
+    (hidden > 0 ? `<p>${escapeHtml(t("more_items", { n: hidden }))}</p>` : "") + "</details>";
+  body.innerHTML = html;
+  body.scrollTop = 0;
+}
+document.getElementById("detailsBody").addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-edit]");
+  if (edit) post({ cmd: "edit_config", id: detailsId, file: edit.dataset.edit });
+});
+document.getElementById("btnDetailsFolder").onclick = () => post({ cmd: "open_mod_dir", id: detailsId });
+document.getElementById("btnDetailsClose").onclick = closeDetails;
+document.getElementById("detailsBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "detailsBackdrop") closeDetails();
 });
 
 // Toolbar & Header bindings
@@ -2006,6 +2160,8 @@ window.addEventListener("keydown", (e) => {
   }
   if (document.getElementById("modalBackdrop").classList.contains("active")) {
     closeModal();
+  } else if (detailsId) {
+    closeDetails();
   } else if (document.getElementById("crashBackdrop").classList.contains("active")) {
     document.getElementById("crashBackdrop").classList.remove("active");
   } else if (document.getElementById("settingsBackdrop").classList.contains("active")) {
@@ -2050,6 +2206,10 @@ if (window.chrome && window.chrome.webview) {
     if (msg.type === "state") {
       state = msg.data;
       render();
+    } else if (msg.type === "job") {
+      onJobMessage(msg.data);
+    } else if (msg.type === "mod_details" && msg.data) {
+      renderDetails(msg.data);
     } else if (msg.type === "download_progress" && msg.data) {
       download = msg.data;
       renderDownload();

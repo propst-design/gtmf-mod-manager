@@ -25,7 +25,8 @@ Drop an optional **`gtmf_mod.json`** at the top level of your `.zip` or folder s
   "id": "my_awesome_mod",
   "name": "My Awesome Mod",
   "author": "YourName",
-  "version": "v1.0.0"
+  "version": "v1.0.0",
+  "description": "One or two sentences shown in the mod's details panel."
 }
 ```
 

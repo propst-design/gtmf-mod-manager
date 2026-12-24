@@ -22,8 +22,10 @@
 #include "../../third_party/webview2/WebView2.h"
 
 #include <atomic>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -44,6 +46,7 @@ constexpr UINT kMsgCatalogLoaded      = WM_APP + 4;
 constexpr UINT kMsgCatalogInstallDone = WM_APP + 5;
 constexpr UINT kMsgCrashUploadDone    = WM_APP + 6;
 constexpr UINT kMsgDownloadProgress   = WM_APP + 7;
+constexpr UINT kMsgJobDone            = WM_APP + 8;
 
 // Minimal zero-dependency COM callback wrapper for WebView2 handlers
 template <typename Interface, typename Fn>
@@ -297,8 +300,139 @@ struct AppHost {
     std::string game_title = "Graviteam Tactics: Mius-Front";
     std::string steam_app_id = "312980";
     std::unordered_map<std::string, std::string> custom_store_dirs;
-    std::unique_ptr<gtmf::ModManager> manager;
+    std::unique_ptr<gtmf::ModManager> manager; // owned by the worker thread while job_running
     std::vector<std::string> last_running;
+
+    // ---- Background file work ------------------------------------------------------------
+    // All ModManager calls run one at a time on a worker thread so copying large mods never
+    // freezes the window. The UI thread must read `snap` instead of `manager`.
+    struct ManagerSnapshot {
+        bool valid = false;
+        std::vector<gtmf::ModRecord> mods;
+        std::vector<gtmf::PresetRecord> presets;
+        std::vector<gtmf::DetectedMod> unmanaged;
+        std::unordered_map<std::string, std::string> health;
+        std::unordered_map<std::string, std::vector<gtmf::AddonConflictInfo>> conflicts;
+        std::vector<std::string> merged_tables;
+        fs::path store_dir;
+        uint64_t store_size = 0;
+        bool auto_merge = true;
+        bool plugin_loader_active = false;
+        int plugin_count = 0;
+    };
+    using JobDone = std::function<void()>;
+    struct Job {
+        std::string key;      // i18n label while running; empty = silent
+        json params = json::object();
+        bool refresh = true;  // retake the snapshot afterwards
+        std::function<JobDone(gtmf::ModManager&)> work; // worker thread; returns the UI-thread follow-up
+    };
+    ManagerSnapshot snap;
+    std::deque<Job> jobs;
+    Job current_job;
+    bool job_running = false;
+    bool close_pending = false;
+    std::thread job_thread;
+    ManagerSnapshot job_snap; // handed over by joining job_thread
+    JobDone job_done;
+
+    static ManagerSnapshot take_snapshot(const gtmf::ModManager& m) {
+        ManagerSnapshot s;
+        s.mods = m.mods();
+        s.presets = m.presets();
+        s.store_dir = m.store_dir();
+        s.auto_merge = m.auto_merge_enabled();
+        s.valid = true;
+        try {
+            for (const auto& mod : s.mods) s.health[mod.id] = m.check_mod_health(mod);
+            s.conflicts = m.analyze_addon_conflicts();
+            s.unmanaged = m.scan_unmanaged_mods();
+            s.merged_tables = m.merged_tables();
+            s.plugin_loader_active = m.plugin_loader_active();
+            s.plugin_count = m.enabled_plugin_count();
+            s.store_size = m.store_size_bytes();
+        } catch (const std::exception&) {
+            // A file vanished mid-scan: the core lists above are still correct
+        }
+        return s;
+    }
+
+    bool jobs_active() const { return job_running || !jobs.empty(); }
+
+    void post_json(const json& msg) {
+        if (webview) webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
+    }
+
+    void enqueue_job(Job job) {
+        jobs.push_back(std::move(job));
+        start_next_job();
+    }
+
+    void enqueue_refresh(JobDone done) {
+        Job job;
+        job.work = [done](gtmf::ModManager&) { return done; };
+        enqueue_job(std::move(job));
+    }
+
+    void start_next_job() {
+        if (job_running || jobs.empty() || !manager) return;
+        current_job = std::move(jobs.front());
+        jobs.pop_front();
+        job_running = true;
+        if (!current_job.key.empty()) {
+            post_json({{"type", "job"}, {"data", {{"key", current_job.key}, {"params", current_job.params}}}});
+        }
+        HWND target = hwnd;
+        job_thread = std::thread([this, target]() {
+            std::string error;
+            try {
+                job_done = current_job.work(*manager);
+            } catch (const std::exception& ex) {
+                error = ex.what();
+            } catch (...) {
+                error = "Unexpected error.";
+            }
+            if (!error.empty()) job_done = [this, error]() { push_state(error, "error"); };
+            // A failed job may still have changed files, so refresh then too
+            if (current_job.refresh || !error.empty()) {
+                current_job.refresh = true;
+                job_snap = take_snapshot(*manager);
+            }
+            PostMessageW(target, kMsgJobDone, 0, 0);
+        });
+    }
+
+    void finish_job() {
+        if (job_thread.joinable()) job_thread.join();
+        job_running = false;
+        if (current_job.refresh) snap = std::move(job_snap);
+        if (!current_job.key.empty()) post_json({{"type", "job"}, {"data", nullptr}});
+        JobDone done = std::move(job_done);
+        job_done = nullptr;
+        current_job = {};
+        try {
+            if (done) done();
+        } catch (const std::exception& ex) {
+            push_state(ex.what(), "error");
+        }
+        start_next_job();
+        if (close_pending && !jobs_active()) DestroyWindow(hwnd);
+    }
+
+    // Returns false while files are still being changed; the window then closes by itself afterwards.
+    bool request_close() {
+        if (!jobs_active()) return true;
+        close_pending = true;
+        push_state_i18n("status_closing", {}, "Finishing file changes, then closing...", "info");
+        return false;
+    }
+
+    std::string mod_name(const std::string& id) const {
+        for (const auto& m : snap.mods) {
+            if (m.id == id) return m.name;
+        }
+        return id;
+    }
 
     // Async GitHub Mod Catalog & 1-click installer state
     struct PendingGitHubInstall {
@@ -327,6 +461,8 @@ struct AppHost {
 
     // UI-thread-only sequential "Update All" queue
     bool batch_updating = false;
+    bool batch_stop = false;            // cancel requested while a mod was being installed
+    bool installing_files = false;      // download finished; files are being swapped in
     std::vector<gtmf::updater::PendingModUpdate> batch_queue;
     size_t batch_index = 0;
     int batch_succeeded = 0;
@@ -424,6 +560,10 @@ struct AppHost {
 
     void cancel_download() {
         if (!catalog_installing.load()) return;
+        if (installing_files) { // too late for this mod, but the rest of a batch can stop
+            batch_stop = batch_updating;
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(catalog_mtx);
             ++download_seq;
@@ -437,6 +577,58 @@ struct AppHost {
                 "Update All cancelled (" + std::to_string(batch_succeeded) + " mod(s) already updated).", "info");
         } else {
             push_state_i18n("status_download_cancelled", {}, "Download cancelled.", "info");
+        }
+    }
+
+    // Swaps the downloaded archive in on the worker thread, then continues any batch
+    void install_download(const PendingGitHubInstall& res) {
+        if (!res.ok || !manager) {
+            finish_install(false, res.error.empty() ? "GitHub mod download failed." : res.error, {}, "");
+            return;
+        }
+        installing_files = true;
+        Job job;
+        job.key = "job_installing";
+        job.params = {{"name", res.name.empty() ? res.repo : res.name}};
+        job.work = [this, res](gtmf::ModManager& m) -> JobDone {
+            gtmf::ModRecord rec;
+            std::string err;
+            try {
+                rec = m.install_or_update_from_github(res.temp_zip, res.preferred_id, res.repo, res.tag, res.name, res.author, true);
+            } catch (const std::exception& ex) {
+                err = ex.what();
+                if (err.empty()) err = "GitHub mod update failed.";
+            }
+            std::error_code ec;
+            fs::remove(res.temp_zip, ec);
+            std::string ver = res.tag.empty() ? rec.version : res.tag;
+            return [this, err, rec, ver]() { finish_install(err.empty(), err, rec, ver); };
+        };
+        enqueue_job(std::move(job));
+    }
+
+    void finish_install(bool ok, const std::string& err, const gtmf::ModRecord& rec, const std::string& ver) {
+        installing_files = false;
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            catalog_installing_repo.clear();
+        }
+        catalog_installing.store(false);
+        if (batch_updating) {
+            if (ok) {
+                ++batch_succeeded;
+            } else if (batch_index < batch_queue.size()) {
+                batch_failed_names.push_back(batch_queue[batch_index].mod_name);
+                batch_last_error = err;
+            }
+            ++batch_index;
+            start_next_batch_update();
+        } else if (!ok) {
+            push_state(err, "error");
+        } else if (rec.enabled) {
+            push_state_i18n("status_mod_installed_enabled", {{"name", rec.name}, {"ver", ver}}, "Installed & enabled '" + rec.name + "' (" + ver + ").", "ok");
+        } else {
+            push_state_i18n("status_mod_updated_disabled", {{"name", rec.name}, {"ver", ver}}, "Updated '" + rec.name + "' (" + ver + ", kept disabled).", "ok");
         }
     }
 
@@ -486,6 +678,15 @@ struct AppHost {
     }
 
     void start_next_batch_update() {
+        if (batch_stop && batch_index < batch_queue.size()) {
+            batch_stop = false;
+            batch_updating = false;
+            batch_queue.clear();
+            push_state_i18n("status_batch_cancelled", {{"n", batch_succeeded}},
+                "Update All cancelled (" + std::to_string(batch_succeeded) + " mod(s) already updated).", "info");
+            return;
+        }
+        batch_stop = false;
         if (batch_index >= batch_queue.size()) {
             std::string summary;
             std::string kind = "ok";
@@ -566,8 +767,8 @@ struct AppHost {
         }
 
         std::vector<gtmf::updater::ModUpdateCandidate> candidates;
-        candidates.reserve(manager->mods().size());
-        for (const auto& m : manager->mods()) {
+        candidates.reserve(snap.mods.size());
+        for (const auto& m : snap.mods) {
             candidates.push_back({m.id, m.name, m.source_repo, m.installed_tag, m.version, m.source_note});
         }
 
@@ -622,11 +823,11 @@ struct AppHost {
         r.has_session_baseline = has_session_run;
         r.session_baseline = session_baseline;
         if (manager) {
-            r.auto_merge_enabled = manager->auto_merge_enabled();
-            r.merged_tables = manager->merged_tables();
-            r.plugin_loader_active = manager->plugin_loader_active();
+            r.auto_merge_enabled = snap.auto_merge;
+            r.merged_tables = snap.merged_tables;
+            r.plugin_loader_active = snap.plugin_loader_active;
             int rank = 0;
-            for (const auto& m : manager->mods()) {
+            for (const auto& m : snap.mods) {
                 int my_rank = 0;
                 if (m.enabled && (m.kind == "addon" || m.kind == "hybrid")) my_rank = ++rank;
                 r.mods.push_back({m.id, m.name, m.kind, !m.installed_tag.empty() ? m.installed_tag : m.version, m.enabled, my_rank});
@@ -808,6 +1009,7 @@ struct AppHost {
             store = fs::u8path(it->second);
         }
         pending_imports.clear();
+        snap = {};
         manager = std::make_unique<gtmf::ModManager>(game_dir, store, nullptr, load_embedded_plugin_loader);
         has_session_run = false;
         session_baseline = gtmf::crash::capture_session_baseline(game_dir);
@@ -832,7 +1034,7 @@ struct AppHost {
                 bool update_avail = false;
                 std::string installed_ver;
                 if (manager) {
-                    for (const auto& m : manager->mods()) {
+                    for (const auto& m : snap.mods) {
                         bool match =
                             (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
                             (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
@@ -874,15 +1076,16 @@ struct AppHost {
             {"detected_language", gtmf::lang_from_win32_langid(GetUserDefaultUILanguage())},
             {"game_title", game_title},
             {"game_dir", game_dir.u8string()},
-            {"store_dir", manager ? manager->store_dir().u8string() : default_store_dir().u8string()},
+            {"store_dir", snap.valid ? snap.store_dir.u8string() : default_store_dir().u8string()},
             {"default_store_dir", default_store_dir().u8string()},
             {"store_is_custom", custom_store_dirs.count(steam_app_id) > 0},
-            {"store_size_bytes", manager ? manager->store_size_bytes() : 0ull},
-            {"auto_merge_enabled", manager ? manager->auto_merge_enabled() : true},
-            {"merged_tables", manager ? manager->merged_tables() : std::vector<std::string>{}},
-            {"plugin_loader_active", manager ? manager->plugin_loader_active() : false},
-            {"enabled_plugin_count", manager ? manager->enabled_plugin_count() : 0},
+            {"store_size_bytes", snap.store_size},
+            {"auto_merge_enabled", snap.auto_merge},
+            {"merged_tables", snap.merged_tables},
+            {"plugin_loader_active", snap.plugin_loader_active},
+            {"enabled_plugin_count", snap.plugin_count},
             {"running_processes", gtmf::proc::get_running_game_processes()},
+            {"loading", manager && !snap.valid},
             {"mods", json::array()},
             {"unmanaged", json::array()},
             {"presets", json::array()},
@@ -920,17 +1123,16 @@ struct AppHost {
                 }},
             }},
         };
-        if (!manager) return data;
+        if (!snap.valid) return data;
 
-        auto conflicts = manager->analyze_addon_conflicts();
         int rank = 0;
-        for (const auto& m : manager->mods()) {
+        for (const auto& m : snap.mods) {
             int my_rank = 0;
             if (m.enabled && (m.kind == "addon" || m.kind == "hybrid")) my_rank = ++rank;
 
             json c_arr = json::array();
-            auto cit = conflicts.find(m.id);
-            if (cit != conflicts.end()) {
+            auto cit = snap.conflicts.find(m.id);
+            if (cit != snap.conflicts.end()) {
                 for (const auto& ci : cit->second) {
                     c_arr.push_back({
                         {"other_mod_id", ci.other_mod_id},
@@ -974,7 +1176,7 @@ struct AppHost {
                 {"authors", m.authors},
                 {"version", display_ver},
                 {"root_files", m.root_files},
-                {"health", manager->check_mod_health(m)},
+                {"health", snap.health.count(m.id) ? snap.health.at(m.id) : std::string("ok")},
                 {"load_rank", my_rank},
                 {"conflicts", c_arr},
                 {"update_available", mod_update_avail},
@@ -983,7 +1185,7 @@ struct AppHost {
             });
         }
 
-        for (const auto& d : manager->scan_unmanaged_mods()) {
+        for (const auto& d : snap.unmanaged) {
             data["unmanaged"].push_back({
                 {"suggested_id", d.suggested_id},
                 {"name", d.name},
@@ -992,7 +1194,7 @@ struct AppHost {
             });
         }
 
-        for (const auto& p : manager->presets()) {
+        for (const auto& p : snap.presets) {
             data["presets"].push_back({
                 {"name", p.name},
                 {"enabled_ids", p.enabled_ids},
@@ -1048,39 +1250,48 @@ struct AppHost {
 
     void import_paths(const std::vector<fs::path>& paths) {
         if (paths.empty()) return;
-        int imported = 0;
-        std::string last_name;
-        std::string errors;
-        json duplicates = json::array();
-        for (const auto& p : paths) {
-            try {
-                last_name = manager->import_mod(p, false, gtmf::ImportMode::Ask).name;
-                ++imported;
-            } catch (const gtmf::DuplicateModError& dup) {
-                uint64_t token = next_import_token++;
-                pending_imports[token] = p;
-                duplicates.push_back({
-                    {"token", token},
-                    {"existing_name", dup.existing_name},
-                    {"existing_version", dup.existing_version},
-                    {"incoming_name", dup.incoming_name},
-                    {"incoming_version", dup.incoming_version},
-                    {"file", p.filename().u8string()},
-                });
-            } catch (const std::exception& ex) {
-                errors += (errors.empty() ? "" : "\n") + p.filename().u8string() + ": " + ex.what();
+        Job job;
+        job.key = "job_importing";
+        job.work = [this, paths](gtmf::ModManager& m) -> JobDone {
+            int imported = 0;
+            std::string last_name;
+            std::string errors;
+            std::vector<std::pair<fs::path, gtmf::DuplicateModError>> dups;
+            for (const auto& p : paths) {
+                try {
+                    last_name = m.import_mod(p, false, gtmf::ImportMode::Ask).name;
+                    ++imported;
+                } catch (const gtmf::DuplicateModError& dup) {
+                    dups.emplace_back(p, dup);
+                } catch (const std::exception& ex) {
+                    errors += (errors.empty() ? "" : "\n") + p.filename().u8string() + ": " + ex.what();
+                }
             }
-        }
-        if (imported == 1) {
-            push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
-        } else if (imported > 1) {
-            push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
-        }
-        if (!errors.empty()) push_state(errors, "error");
-        if (!duplicates.empty() && webview) {
-            json msg = {{"type", "import_duplicates"}, {"data", duplicates}};
-            webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
-        }
+            return [=]() {
+                if (imported == 1) {
+                    push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
+                } else if (imported > 1) {
+                    push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
+                }
+                if (!errors.empty()) push_state(errors, "error");
+                if (dups.empty()) return;
+                json duplicates = json::array();
+                for (const auto& [path, dup] : dups) {
+                    uint64_t token = next_import_token++;
+                    pending_imports[token] = path;
+                    duplicates.push_back({
+                        {"token", token},
+                        {"existing_name", dup.existing_name},
+                        {"existing_version", dup.existing_version},
+                        {"incoming_name", dup.incoming_name},
+                        {"incoming_version", dup.incoming_version},
+                        {"file", path.filename().u8string()},
+                    });
+                }
+                post_json({{"type", "import_duplicates"}, {"data", duplicates}});
+            };
+        };
+        enqueue_job(std::move(job));
     }
 
     void resolve_import(uint64_t token, const std::string& choice) {
@@ -1088,13 +1299,55 @@ struct AppHost {
         if (it == pending_imports.end()) return;
         fs::path src = it->second;
         pending_imports.erase(it);
-        if (choice == "replace") {
-            auto rec = manager->import_mod(src, false, gtmf::ImportMode::Replace);
-            push_state_i18n("status_mod_replaced", {{"name", rec.name}}, "Replaced '" + rec.name + "' (settings and load order kept).", "ok");
-        } else if (choice == "separate") {
-            auto rec = manager->import_mod(src, false, gtmf::ImportMode::Separate);
-            push_state_i18n("status_imported_one", {{"name", rec.name}}, "Imported '" + rec.name + "' — click OFF to enable.", "ok");
-        }
+        if (choice != "replace" && choice != "separate") return;
+        const bool replace = choice == "replace";
+        Job job;
+        job.key = "job_importing";
+        job.work = [this, src, replace](gtmf::ModManager& m) -> JobDone {
+            std::string name = m.import_mod(src, false, replace ? gtmf::ImportMode::Replace : gtmf::ImportMode::Separate).name;
+            return [this, name, replace]() {
+                if (replace) {
+                    push_state_i18n("status_mod_replaced", {{"name", name}}, "Replaced '" + name + "' (load order and settings kept).", "ok");
+                } else {
+                    push_state_i18n("status_imported_one", {{"name", name}}, "Imported '" + name + "' — click OFF to enable.", "ok");
+                }
+            };
+        };
+        enqueue_job(std::move(job));
+    }
+
+    void send_mod_details(const std::string& id) {
+        Job job;
+        job.refresh = false;
+        job.work = [this, id](gtmf::ModManager& m) -> JobDone {
+            const gtmf::ModRecord rec = m.get_mod(id);
+            const auto files = m.list_mod_files(id);
+            return [this, rec, files]() {
+                json arr = json::array();
+                uint64_t total = 0;
+                for (const auto& f : files) {
+                    total += f.size;
+                    if (f.is_config || arr.size() < 400) arr.push_back({{"path", f.path}, {"size", f.size}, {"config", f.is_config}});
+                }
+                std::string description = rec.description, notes, tag;
+                std::string url = rec.source_repo.empty() ? "" : "https://github.com/" + rec.source_repo;
+                {
+                    std::lock_guard<std::mutex> lk(catalog_mtx);
+                    if (const auto* c = gtmf::updater::find_catalog_entry_for_mod(catalog_entries, rec.id, rec.source_repo)) {
+                        if (description.empty()) description = c->description;
+                        notes = c->release_notes;
+                        tag = c->latest_tag;
+                        if (url.empty()) url = "https://github.com/" + c->repo;
+                    }
+                }
+                post_json({{"type", "mod_details"}, {"data", {
+                    {"id", rec.id}, {"description", description}, {"added_at", rec.added_at},
+                    {"files", arr}, {"file_count", files.size()}, {"total_size", total},
+                    {"notes", notes}, {"notes_tag", tag}, {"url", url},
+                }}});
+            };
+        };
+        enqueue_job(std::move(job));
     }
 
     void handle_message(const std::string& msg_json, ICoreWebView2WebMessageReceivedEventArgs* args) {
@@ -1104,14 +1357,14 @@ struct AppHost {
 
             if (cmd == "init") {
                 if (manager) {
-                    push_state_i18n("status_ready_verified", {}, "Ready. Game installation verified.", "info");
+                    enqueue_refresh([this]() {
+                        push_state_i18n("status_ready_verified", {}, "Ready. Game installation verified.", "info");
+                        if (!snap.mods.empty()) start_fetch_catalog(false);
+                    });
                 } else {
                     push_state_i18n("status_select_game_start", {}, "Select your Graviteam Tactics folder to get started.", "info");
                 }
                 start_update_check(false);
-                if (manager && !manager->mods().empty()) {
-                    start_fetch_catalog(false);
-                }
                 return;
             }
             if (cmd == "set_language") {
@@ -1129,6 +1382,10 @@ struct AppHost {
                 return;
             }
             if (cmd == "apply_update") {
+                if (jobs_active()) {
+                    push_state_i18n("status_wait_files", {}, "Wait for the current file changes to finish.", "warn");
+                    return;
+                }
                 start_apply_update();
                 return;
             }
@@ -1277,10 +1534,11 @@ struct AppHost {
                 }
                 catalog_manual_refresh.store(true);
                 push_state_i18n("status_checking_mod_updates", {}, "Checking for mod updates...", "info");
+                if (manager) enqueue_refresh([this]() { push_state(); });
                 start_fetch_catalog(true);
                 return;
             }
-            if (catalog_installing.load() || batch_updating) {
+            if (catalog_installing.load() || batch_updating || update_applying.load()) {
                 if (cmd == "toggle" || cmd == "repair" || cmd == "move_before" || cmd == "remove" ||
                     cmd == "adopt_all" || cmd == "add_archive" || cmd == "add_folder" ||
                     cmd == "drop" || cmd == "resolve_import" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
@@ -1290,11 +1548,22 @@ struct AppHost {
                     return;
                 }
             }
+            // These replace or start something that must not overlap with file changes
+            if (jobs_active() && (cmd == "pick_game_dir" || cmd == "launch_game")) {
+                push_state_i18n("status_wait_files", {}, "Wait for the current file changes to finish.", "warn");
+                return;
+            }
             if (cmd == "pick_game_dir") {
                 auto picked = pick_folder_dialog(hwnd, L"Select Graviteam Tactics Game Folder (containing starter_x64.exe)");
                 if (!picked.empty()) {
+                    if (jobs_active()) { // started while the dialog was open
+                        push_state_i18n("status_wait_files", {}, "Wait for the current file changes to finish.", "warn");
+                        return;
+                    }
                     set_game_dir(picked);
-                    push_state_i18n("status_switched_game", {{"dir", game_dir.u8string()}}, "Switched game folder: " + game_dir.u8string(), "ok");
+                    enqueue_refresh([this]() {
+                        push_state_i18n("status_switched_game", {{"dir", game_dir.u8string()}}, "Switched game folder: " + game_dir.u8string(), "ok");
+                    });
                 }
                 return;
             }
@@ -1303,31 +1572,78 @@ struct AppHost {
                 return;
             }
 
+            // Runs `work` on the worker thread with the given progress label
+            auto run = [this](const char* key, json params, std::function<JobDone(gtmf::ModManager&)> work) {
+                Job job;
+                job.key = key;
+                job.params = std::move(params);
+                job.work = std::move(work);
+                enqueue_job(std::move(job));
+            };
+
             if (cmd == "toggle") {
-                auto rec = manager->toggle_mod(req.at("id").get<std::string>());
-                if (rec.enabled) {
-                    push_state_i18n("status_mod_enabled", {{"name", rec.name}}, "Enabled '" + rec.name + "'.", "ok");
-                } else {
-                    push_state_i18n("status_mod_disabled", {{"name", rec.name}}, "Disabled '" + rec.name + "' (cleanly removed from game folder).", "ok");
-                }
+                std::string id = req.at("id").get<std::string>();
+                bool on = false;
+                for (const auto& m : snap.mods) on = on || (m.id == id && m.enabled);
+                run(on ? "job_disabling" : "job_enabling", {{"name", mod_name(id)}}, [this, id](gtmf::ModManager& m) -> JobDone {
+                    auto rec = m.toggle_mod(id);
+                    return [this, rec]() {
+                        if (rec.enabled) {
+                            push_state_i18n("status_mod_enabled", {{"name", rec.name}}, "Enabled '" + rec.name + "'.", "ok");
+                        } else {
+                            push_state_i18n("status_mod_disabled", {{"name", rec.name}}, "Disabled '" + rec.name + "' (cleanly removed from game folder).", "ok");
+                        }
+                    };
+                });
             } else if (cmd == "repair") {
-                auto rec = manager->repair_mod(req.at("id").get<std::string>());
-                push_state_i18n("status_mod_repaired", {{"name", rec.name}}, "Repaired & synced '" + rec.name + "'.", "ok");
+                std::string id = req.at("id").get<std::string>();
+                run("job_repairing", {{"name", mod_name(id)}}, [this, id](gtmf::ModManager& m) -> JobDone {
+                    std::string name = m.repair_mod(id).name;
+                    return [this, name]() { push_state_i18n("status_mod_repaired", {{"name", name}}, "Repaired & synced '" + name + "'.", "ok"); };
+                });
             } else if (cmd == "move_before") {
                 std::string id = req.at("id").get<std::string>();
-                if (manager->move_mod_before(id, req.value("before", ""))) {
-                    push_state_i18n("status_mod_moved", {{"name", manager->get_mod(id).name}}, "Updated load order for '" + manager->get_mod(id).name + "'.", "ok");
-                } else {
-                    push_state();
-                }
+                std::string before = req.value("before", "");
+                run("job_working", {}, [this, id, before](gtmf::ModManager& m) -> JobDone {
+                    bool moved = m.move_mod_before(id, before);
+                    std::string name = m.get_mod(id).name;
+                    return [this, moved, name]() {
+                        if (moved) push_state_i18n("status_mod_moved", {{"name", name}}, "Updated load order for '" + name + "'.", "ok");
+                        else push_state();
+                    };
+                });
             } else if (cmd == "remove") {
                 std::string id = req.at("id").get<std::string>();
-                std::string name = manager->get_mod(id).name;
-                manager->remove_mod(id);
-                push_state_i18n("status_mod_removed", {{"name", name}}, "Removed '" + name + "'.", "ok");
+                run("job_removing", {{"name", mod_name(id)}}, [this, id](gtmf::ModManager& m) -> JobDone {
+                    std::string name = m.get_mod(id).name;
+                    m.remove_mod(id);
+                    return [this, name]() { push_state_i18n("status_mod_removed", {{"name", name}}, "Removed '" + name + "'.", "ok"); };
+                });
+            } else if (cmd == "mod_details") {
+                send_mod_details(req.at("id").get<std::string>());
+            } else if (cmd == "open_mod_dir" || cmd == "edit_config") {
+                std::string id = req.at("id").get<std::string>();
+                std::string file = req.value("file", "");
+                bool edit = cmd == "edit_config";
+                Job job;
+                job.refresh = false;
+                job.work = [this, id, file, edit](gtmf::ModManager& m) -> JobDone {
+                    fs::path p = edit ? m.config_file_path(id, file) : m.mod_browse_dir(id);
+                    return [this, p, edit]() {
+                        if (edit) {
+                            std::wstring arg = L"\"" + p.wstring() + L"\"";
+                            ShellExecuteW(hwnd, L"open", L"notepad.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+                        } else {
+                            ShellExecuteW(hwnd, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                        }
+                    };
+                };
+                enqueue_job(std::move(job));
             } else if (cmd == "adopt_all") {
-                auto adopted = manager->adopt_all_detected();
-                push_state_i18n("status_adopted", {{"n", adopted.size()}}, "Now tracking " + std::to_string(adopted.size()) + " installed mod(s).", "ok");
+                run("job_importing", {}, [this](gtmf::ModManager& m) -> JobDone {
+                    size_t n = m.adopt_all_detected().size();
+                    return [this, n]() { push_state_i18n("status_adopted", {{"n", n}}, "Now tracking " + std::to_string(n) + " installed mod(s).", "ok"); };
+                });
             } else if (cmd == "add_archive") {
                 auto files = pick_archives_dialog(hwnd);
                 import_paths(std::vector<fs::path>(files.begin(), files.end()));
@@ -1365,62 +1681,87 @@ struct AppHost {
             } else if (cmd == "resolve_import") {
                 resolve_import(req.at("token").get<uint64_t>(), req.value("choice", "skip"));
             } else if (cmd == "restore_vanilla") {
-                int n = manager->disable_all_mods();
-                push_state_i18n("status_vanilla_restored", {{"n", n}}, "Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
+                run("job_vanilla", {}, [this](gtmf::ModManager& m) -> JobDone {
+                    int n = m.disable_all_mods();
+                    return [this, n]() {
+                        push_state_i18n("status_vanilla_restored", {{"n", n}}, "Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
+                    };
+                });
             } else if (cmd == "save_preset") {
                 std::string name = req.at("name").get<std::string>();
-                manager->save_preset(name);
-                push_state_i18n("status_preset_saved", {{"name", name}}, "Saved preset '" + name + "'.", "ok");
+                run("", {}, [this, name](gtmf::ModManager& m) -> JobDone {
+                    m.save_preset(name);
+                    return [this, name]() { push_state_i18n("status_preset_saved", {{"name", name}}, "Saved preset '" + name + "'.", "ok"); };
+                });
             } else if (cmd == "apply_preset") {
                 std::string name = req.at("name").get<std::string>();
-                auto missing = manager->apply_preset(name);
-                if (!missing.empty()) {
-                    std::string names;
-                    for (const auto& id : missing) names += (names.empty() ? "" : ", ") + catalog_name_for(id);
-                    push_state_i18n(
-                        "status_preset_applied_missing", {{"name", name}, {"missing", names}},
-                        "Applied preset '" + name + "', but these mods are no longer installed: " + names + ".", "warn"
-                    );
-                    return;
-                }
-                push_state_i18n("status_preset_applied", {{"name", name}}, "Applied preset '" + name + "'.", "ok");
+                run("job_preset", {{"name", name}}, [this, name](gtmf::ModManager& m) -> JobDone {
+                    auto missing = m.apply_preset(name);
+                    return [this, name, missing]() {
+                        if (missing.empty()) {
+                            push_state_i18n("status_preset_applied", {{"name", name}}, "Applied preset '" + name + "'.", "ok");
+                            return;
+                        }
+                        std::string names;
+                        for (const auto& id : missing) names += (names.empty() ? "" : ", ") + catalog_name_for(id);
+                        push_state_i18n(
+                            "status_preset_applied_missing", {{"name", name}, {"missing", names}},
+                            "Applied preset '" + name + "', but these mods are no longer installed: " + names + ".", "warn"
+                        );
+                    };
+                });
             } else if (cmd == "delete_preset") {
                 std::string name = req.at("name").get<std::string>();
-                manager->delete_preset(name);
-                push_state_i18n("status_preset_deleted", {{"name", name}}, "Deleted preset '" + name + "'.", "ok");
+                run("", {}, [this, name](gtmf::ModManager& m) -> JobDone {
+                    m.delete_preset(name);
+                    return [this, name]() { push_state_i18n("status_preset_deleted", {{"name", name}}, "Deleted preset '" + name + "'.", "ok"); };
+                });
             } else if (cmd == "open_game_dir") {
                 ShellExecuteW(hwnd, L"open", game_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd == "open_store_dir") {
-                fs::path sd = manager->store_dir();
+                fs::path sd = snap.valid ? snap.store_dir : default_store_dir();
                 fs::create_directories(sd);
                 ShellExecuteW(hwnd, L"open", sd.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd == "pick_store_dir") {
                 auto picked = pick_folder_dialog(hwnd, L"Select Mod Storage / Staging Folder (outside game folder)");
                 if (!picked.empty()) {
-                    auto res = manager->migrate_store(picked);
-                    custom_store_dirs[steam_app_id] = res.new_store_dir.u8string();
-                    save_config();
-                    if (res.connected_existing) {
-                        push_state_i18n("status_store_connected", {{"dir", res.new_store_dir.u8string()}}, "Connected to existing mod library at " + res.new_store_dir.u8string(), "ok");
-                    } else {
-                        push_state_i18n("status_store_moved", {{"dir", res.new_store_dir.u8string()}}, "Moved mod storage & backups to " + res.new_store_dir.u8string(), "ok");
-                    }
+                    run("job_moving_store", {}, [this, picked](gtmf::ModManager& m) -> JobDone {
+                        auto res = m.migrate_store(picked);
+                        return [this, res]() {
+                            std::string dir = res.new_store_dir.u8string();
+                            custom_store_dirs[steam_app_id] = dir;
+                            save_config();
+                            if (res.connected_existing) {
+                                push_state_i18n("status_store_connected", {{"dir", dir}}, "Connected to existing mod library at " + dir, "ok");
+                            } else {
+                                push_state_i18n("status_store_moved", {{"dir", dir}}, "Moved mod storage & backups to " + dir, "ok");
+                            }
+                        };
+                    });
                 }
             } else if (cmd == "reset_store_dir") {
                 fs::path def = default_store_dir();
-                auto res = manager->migrate_store(def);
-                custom_store_dirs.erase(steam_app_id);
-                save_config();
-                push_state_i18n("status_store_reset", {{"dir", res.new_store_dir.u8string()}}, "Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
+                run("job_moving_store", {}, [this, def](gtmf::ModManager& m) -> JobDone {
+                    auto res = m.migrate_store(def);
+                    return [this, res]() {
+                        custom_store_dirs.erase(steam_app_id);
+                        save_config();
+                        push_state_i18n("status_store_reset", {{"dir", res.new_store_dir.u8string()}}, "Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
+                    };
+                });
             } else if (cmd == "set_auto_merge") {
                 bool on = req.at("enabled").get<bool>();
-                manager->set_auto_merge_enabled(on);
-                auto mt = manager->merged_tables();
-                if (on) {
-                    push_state_i18n("status_automerge_on", {{"n", mt.size()}}, "Auto-Merge enabled (" + std::to_string(mt.size()) + " shared table(s) merged).", "ok");
-                } else {
-                    push_state_i18n("status_automerge_off", {}, "Auto-Merge disabled (standard top-priority override active).", "ok");
-                }
+                run("job_working", {}, [this, on](gtmf::ModManager& m) -> JobDone {
+                    m.set_auto_merge_enabled(on);
+                    size_t n = m.merged_tables().size();
+                    return [this, on, n]() {
+                        if (on) {
+                            push_state_i18n("status_automerge_on", {{"n", n}}, "Auto-Merge enabled (" + std::to_string(n) + " shared table(s) merged).", "ok");
+                        } else {
+                            push_state_i18n("status_automerge_off", {}, "Auto-Merge disabled (standard top-priority override active).", "ok");
+                        }
+                    };
+                });
             } else if (cmd == "force_stop_game") {
                 int killed = gtmf::proc::terminate_game_processes();
                 last_running = gtmf::proc::get_running_game_processes();
@@ -1472,11 +1813,13 @@ struct AppHost {
                 changed = true;
             }
         }
+        const bool game_closed = game_was_running && !is_running;
         game_was_running = is_running;
 
         if (changed) {
             last_running = running;
             push_state();
+            if (game_closed && manager) enqueue_refresh([this]() { push_state(); }); // files may have changed
         }
     }
 };
@@ -1535,7 +1878,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     url = g_host->update_info.html_url;
                 }
                 if (res.ok) {
-                    PostQuitMessage(0);
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 } else {
                     if (res.open_in_browser && !url.empty()) {
                         std::wstring wurl = utf8_to_wide(url);
@@ -1555,8 +1898,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         for (const auto& c : g_host->catalog_entries) {
                             if (!c.error.empty()) ++errors;
                         }
-                        if (g_host->manager) {
-                            for (const auto& m : g_host->manager->mods()) {
+                        {
+                            for (const auto& m : g_host->snap.mods) {
                                 if (const auto* c = gtmf::updater::find_catalog_entry_for_mod(g_host->catalog_entries, m.id, m.source_repo)) {
                                     if (!c->latest_tag.empty() && !c->asset_url.empty() &&
                                         gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c->latest_tag)) {
@@ -1598,58 +1941,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         if (!res.temp_zip.empty()) fs::remove(res.temp_zip, rm_ec);
                         return 0;
                     }
-                    g_host->catalog_installing_repo.clear();
                 }
-                g_host->catalog_installing.store(false);
-                bool installed_ok = false;
-                bool installed_enabled = false;
-                std::string installed_name;
-                std::string installed_ver;
-                std::string err_msg;
-                std::string installed_msg;
-                if (!res.ok) {
-                    err_msg = res.error.empty() ? "GitHub mod download failed." : res.error;
-                } else if (g_host->manager) {
-                    try {
-                        auto rec = g_host->manager->install_or_update_from_github(
-                            res.temp_zip, res.preferred_id, res.repo, res.tag, res.name, res.author, true
-                        );
-                        installed_ver = res.tag.empty() ? rec.version : res.tag;
-                        installed_name = rec.name;
-                        installed_enabled = rec.enabled;
-                        installed_msg = rec.enabled
-                            ? ("Installed & enabled '" + rec.name + "' (" + installed_ver + ").")
-                            : ("Updated '" + rec.name + "' (" + installed_ver + ", kept disabled).");
-                        installed_ok = true;
-                    } catch (const std::exception& ex) {
-                        err_msg = ex.what();
-                    }
-                }
-                std::error_code ec;
-                if (!res.temp_zip.empty()) fs::remove(res.temp_zip, ec);
-
-                if (g_host->batch_updating) {
-                    if (installed_ok) {
-                        ++g_host->batch_succeeded;
-                    } else if (g_host->batch_index < g_host->batch_queue.size()) {
-                        g_host->batch_failed_names.push_back(g_host->batch_queue[g_host->batch_index].mod_name);
-                        g_host->batch_last_error = err_msg;
-                    }
-                    ++g_host->batch_index;
-                    g_host->start_next_batch_update();
-                } else {
-                    if (installed_ok) {
-                        if (installed_enabled) {
-                            g_host->push_state_i18n("status_mod_installed_enabled", {{"name", installed_name}, {"ver", installed_ver}}, installed_msg, "ok");
-                        } else {
-                            g_host->push_state_i18n("status_mod_updated_disabled", {{"name", installed_name}, {"ver", installed_ver}}, installed_msg, "ok");
-                        }
-                    } else if (!err_msg.empty()) {
-                        g_host->push_state(err_msg, "error");
-                    } else {
-                        g_host->push_state_i18n("status_mod_update_failed", {}, "GitHub mod update failed.", "error");
-                    }
-                }
+                g_host->install_download(res);
             }
             return 0;
         case kMsgCrashUploadDone:
@@ -1682,6 +1975,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     g_host->push_state(res.error.empty() ? "Crash report upload failed." : res.error, "error");
                 }
             }
+            return 0;
+        case kMsgJobDone:
+            if (g_host) g_host->finish_job();
+            return 0;
+        case WM_CLOSE:
+            if (g_host && !g_host->request_close()) return 0;
+            DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, kTimerPollGame);
@@ -1830,6 +2130,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
         DispatchMessageW(&msg);
     }
 
+    if (host.job_thread.joinable()) host.job_thread.join(); // never exit halfway through a file change
     if (host.webview) host.webview->Release();
     if (host.controller) host.controller->Release();
     CoUninitialize();

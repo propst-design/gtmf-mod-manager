@@ -38,6 +38,7 @@ struct CatalogModEntry {
     std::string asset_url;
     uint64_t asset_size = 0;
     std::string error;
+    std::string release_notes; // Markdown body of the latest release (length-capped)
 };
 
 // Semver comparison: returns true strictly when candidate > current.
