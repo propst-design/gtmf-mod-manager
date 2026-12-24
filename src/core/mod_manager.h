@@ -40,6 +40,7 @@ public:
           incoming_name(std::move(in_name)), incoming_version(std::move(in_version)) {}
     std::string existing_id, existing_name, existing_version;
     std::string incoming_name, incoming_version;
+    std::string package_key; // picks this mod out of a package that holds several
 };
 
 struct ModRecord {
@@ -95,6 +96,13 @@ struct StoreMigrationResult {
     std::filesystem::path new_store_dir;
 };
 
+// One archive can hold several mods (e.g. a zip with two .gt3ext files)
+struct ImportResult {
+    std::vector<ModRecord> imported;
+    std::vector<DuplicateModError> duplicates; // left out until the player picks replace / separate
+    std::vector<std::string> errors;
+};
+
 class ModManager {
 public:
     using ProcessChecker = std::function<std::vector<std::string>()>;
@@ -134,6 +142,14 @@ public:
         bool enable_after = false,
         ImportMode mode = ImportMode::Separate
     );
+    // Imports every mod in the package, or only the one whose key is `only` (see DuplicateModError::package_key)
+    ImportResult import_package(
+        const std::filesystem::path& source_path,
+        ImportMode mode,
+        const std::string& only = ""
+    );
+    // Names of partner mods this enabled mod cannot work without and that are not enabled
+    std::vector<std::string> missing_requirements(const ModRecord& mod) const;
     ModRecord install_or_update_from_github(
         const std::filesystem::path& archive_path,
         const std::string& preferred_id,
@@ -193,6 +209,7 @@ private:
     bool plugin_loader_backed_up_existing_ = false;
 
     ModRecord& get_mod_mut(const std::string& mod_id);
+    ModRecord add_package(const ClassifiedPackage& cls, const std::string& source_note);
     int find_import_match(const ClassifiedPackage& cls) const; // index into mods_, or -1
     ModRecord replace_payload(
         const std::string& mod_id,

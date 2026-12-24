@@ -312,6 +312,7 @@ struct AppHost {
         std::vector<gtmf::PresetRecord> presets;
         std::vector<gtmf::DetectedMod> unmanaged;
         std::unordered_map<std::string, std::string> health;
+        std::unordered_map<std::string, std::vector<std::string>> missing;
         std::unordered_map<std::string, std::vector<gtmf::AddonConflictInfo>> conflicts;
         std::vector<std::string> merged_tables;
         fs::path store_dir;
@@ -344,7 +345,10 @@ struct AppHost {
         s.auto_merge = m.auto_merge_enabled();
         s.valid = true;
         try {
-            for (const auto& mod : s.mods) s.health[mod.id] = m.check_mod_health(mod);
+            for (const auto& mod : s.mods) {
+                s.health[mod.id] = m.check_mod_health(mod);
+                s.missing[mod.id] = m.missing_requirements(mod);
+            }
             s.conflicts = m.analyze_addon_conflicts();
             s.unmanaged = m.scan_unmanaged_mods();
             s.merged_tables = m.merged_tables();
@@ -1176,6 +1180,7 @@ struct AppHost {
                 {"authors", m.authors},
                 {"version", display_ver},
                 {"root_files", m.root_files},
+                {"missing", snap.missing.count(m.id) ? snap.missing.at(m.id) : std::vector<std::string>{}},
                 {"health", snap.health.count(m.id) ? snap.health.at(m.id) : std::string("ok")},
                 {"load_rank", my_rank},
                 {"conflicts", c_arr},
@@ -1239,7 +1244,7 @@ struct AppHost {
 
     // Packages waiting for the user's "replace or install separately" answer. Paths stay on the
     // host side; the page only ever sees an opaque token.
-    std::map<uint64_t, fs::path> pending_imports;
+    std::map<uint64_t, std::pair<fs::path, std::string>> pending_imports; // file, mod inside it
     uint64_t next_import_token = 1;
 
     std::string catalog_name_for(const std::string& mod_id) {
@@ -1259,10 +1264,15 @@ struct AppHost {
             std::vector<std::pair<fs::path, gtmf::DuplicateModError>> dups;
             for (const auto& p : paths) {
                 try {
-                    last_name = m.import_mod(p, false, gtmf::ImportMode::Ask).name;
-                    ++imported;
-                } catch (const gtmf::DuplicateModError& dup) {
-                    dups.emplace_back(p, dup);
+                    auto res = m.import_package(p, gtmf::ImportMode::Ask);
+                    for (const auto& rec : res.imported) {
+                        last_name = rec.name;
+                        ++imported;
+                    }
+                    for (const auto& dup : res.duplicates) dups.emplace_back(p, dup);
+                    for (const auto& err : res.errors) {
+                        errors += (errors.empty() ? "" : "\n") + p.filename().u8string() + ": " + err;
+                    }
                 } catch (const std::exception& ex) {
                     errors += (errors.empty() ? "" : "\n") + p.filename().u8string() + ": " + ex.what();
                 }
@@ -1278,7 +1288,7 @@ struct AppHost {
                 json duplicates = json::array();
                 for (const auto& [path, dup] : dups) {
                     uint64_t token = next_import_token++;
-                    pending_imports[token] = path;
+                    pending_imports[token] = {path, dup.package_key};
                     duplicates.push_back({
                         {"token", token},
                         {"existing_name", dup.existing_name},
@@ -1297,14 +1307,16 @@ struct AppHost {
     void resolve_import(uint64_t token, const std::string& choice) {
         auto it = pending_imports.find(token);
         if (it == pending_imports.end()) return;
-        fs::path src = it->second;
+        const auto [src, key] = it->second;
         pending_imports.erase(it);
         if (choice != "replace" && choice != "separate") return;
         const bool replace = choice == "replace";
         Job job;
         job.key = "job_importing";
-        job.work = [this, src, replace](gtmf::ModManager& m) -> JobDone {
-            std::string name = m.import_mod(src, false, replace ? gtmf::ImportMode::Replace : gtmf::ImportMode::Separate).name;
+        job.work = [this, src = src, key = key, replace](gtmf::ModManager& m) -> JobDone {
+            auto res = m.import_package(src, replace ? gtmf::ImportMode::Replace : gtmf::ImportMode::Separate, key);
+            if (res.imported.empty()) throw gtmf::ModManagerError(res.errors.empty() ? "Import failed." : res.errors.front());
+            std::string name = res.imported.front().name;
             return [this, name, replace]() {
                 if (replace) {
                     push_state_i18n("status_mod_replaced", {{"name", name}}, "Replaced '" + name + "' (load order and settings kept).", "ok");

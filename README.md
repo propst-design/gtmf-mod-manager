@@ -31,7 +31,8 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
   - Shows live download progress, with **Cancel** at any time.
 - **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
-  - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip`, or unpacked addon folders.
+  - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip` (including zips that hold one or more `.gt3ext` files), or unpacked addon folders.
+  - Refuses packages it cannot place, with the reason, and flags mods whose required partner mod is missing.
   - Reads `desc.addpack` metadata (mod name, author, version) automatically.
   - Generates GRAVITECH3 binary `data/paths.cfgpack` deterministically from an immutable vanilla backup and round-trip verifies the binary before atomic replacement.
   - **Load Order** — drag addons by their grip, or use `▲` / `▼`; top-most enabled addon receives highest override priority.

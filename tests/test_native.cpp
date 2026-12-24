@@ -1186,6 +1186,138 @@ int main() {
         std::cout << "  [PASS] Mod details, file list, and settings file lookup\n";
     }
 
+    // Test 16: Community package layouts (readme beside core/, nested .gt3ext, several mods, modkit, refusals, repair)
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+        auto idle = []() { return std::vector<std::string>{}; };
+        auto loader = []() { return std::vector<uint8_t>{'L'}; };
+        ModManager mm(gd, st, idle, loader);
+        const std::vector<uint8_t> txt = {'h', 'i'};
+        auto ext = [&](const std::string& file, const std::string& name, const std::string& path_id, bool readme) {
+            fs::path z = ws.root / file;
+            std::vector<std::pair<std::string, std::vector<uint8_t>>> f = {
+                {"core/desc.addpack", make_desc(name, "Author", path_id, 100)},
+                {"core/shared/packed_data/ch_sounds.flatdata", txt},
+            };
+            if (readme) f.push_back({"Readme.txt", txt});
+            write_zip(z, f);
+            return z;
+        };
+        auto bytes = [](const fs::path& f) {
+            std::ifstream in(f, std::ios::binary);
+            return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        auto refused = [&](const fs::path& f, const std::string& part) {
+            size_t before = mm.mods().size();
+            try { mm.import_mod(f); } catch (const ModManagerError& ex) {
+                return std::string(ex.what()).find(part) != std::string::npos && mm.mods().size() == before;
+            }
+            return false;
+        };
+
+        fs::path cfg = ext("Configs.gt3ext", "Configs", "Achtung_Panzer_Ostfront_Mius_Configs", true);
+        fs::path db = ext("DataBase.gt3ext", "DataBase", "Achtung_Panzer_Ostfront_Mius_DataBase", true);
+        auto rec = mm.import_mod(cfg, true);
+        CHECK(rec.kind == "addon" && rec.name == "Configs" && rec.root_files.empty());
+        CHECK(fs::is_regular_file(gd / "data/addons" / rec.addon_folder / "desc.addpack"));
+        CHECK(!fs::exists(gd / "core"));
+        CHECK(mm.missing_requirements(mm.get_mod(rec.id)).size() == 1);
+        mm.import_mod(db, true);
+        CHECK(mm.missing_requirements(mm.get_mod(rec.id)).empty());
+
+        // A submod reusing the same addon folder is offered as a replacement
+        fs::path g41 = ext("G41.gt3ext", "Configs", "Achtung_Panzer_Ostfront_Mius_Configs", true);
+        CHECK(mm.import_package(g41, ImportMode::Ask).duplicates.size() == 1);
+
+        // Zip with two .gt3ext files: one is new, one is already installed
+        fs::path tresk = ext("tresk.gt3ext", "Tresk", "C566A85C-58C2", false);
+        fs::path both = ws.root / "both.zip";
+        write_zip(both, {{"pack/readme.txt", txt}, {"pack/tresk.gt3ext", bytes(tresk)}, {"pack/Configs.gt3ext", bytes(cfg)}});
+        auto res = mm.import_package(both, ImportMode::Ask);
+        CHECK(res.imported.size() == 1 && res.imported[0].name == "Tresk" && res.errors.empty());
+        CHECK(res.duplicates.size() == 1);
+        size_t count = mm.mods().size();
+        CHECK(mm.import_package(both, ImportMode::Replace, res.duplicates[0].package_key).imported.size() == 1);
+        CHECK(mm.mods().size() == count);
+
+        // Same mod packed and unpacked in one zip imports once, from the packed copy
+        fs::path vap = ext("vap.gt3ext", "VAPOSM", "36B0807C", false);
+        fs::path vz = ws.root / "VAPOSM 1.5.zip";
+        write_zip(vz, {
+            {"V/VAPOSM.gt3ext", bytes(vap)}, {"V/ReadMe.txt", txt},
+            {"V/core/desc.addpack", make_desc("VAPOSM", "Author", "36B0807C", 100)},
+            {"V/core/shared/packed_data/ch_sounds.flatdata", txt},
+            {"V/core/shared/packed_data/raw.loc_def", txt},
+        });
+        res = mm.import_package(vz, ImportMode::Ask);
+        CHECK(res.imported.size() == 1 && res.duplicates.empty());
+        CHECK(mm.list_mod_files(res.imported[0].id).size() == 2);
+
+        fs::path two = ws.root / "two.zip";
+        write_zip(two, {{"data/addons/mod_a/shared/packed_data/t.flatdata", txt}, {"data/addons/mod_b/shared/packed_data/t.flatdata", txt}});
+        res = mm.import_package(two, ImportMode::Ask);
+        CHECK(res.imported.size() == 2 && res.imported[0].addon_folder == "mod_a" && res.imported[1].addon_folder == "mod_b");
+
+        // modkit/ keeps its place, and its loader is a requirement
+        fs::path dc = ws.root / "direct-control.zip";
+        write_zip(dc, {{"modkit/mods/direct-control.dll", txt}, {"modkit/mods/direct-control.ini", txt}});
+        rec = mm.import_mod(dc, true);
+        CHECK(fs::is_regular_file(gd / "modkit/mods/direct-control.dll") && !fs::exists(gd / "direct-control.dll"));
+        CHECK(mm.missing_requirements(mm.get_mod(rec.id)).size() == 1);
+        fs::path kit = ws.root / "modkit.zip";
+        write_zip(kit, {{"dinput8.dll", txt}, {"dbghelp.dll", txt}});
+        std::string kit_id = mm.import_mod(kit, true).id;
+        CHECK(mm.missing_requirements(mm.get_mod(rec.id)).empty());
+
+        // The modkit and our plugin loader both need dbghelp.dll: whichever comes second is refused cleanly
+        fs::path plug = ws.root / "plug.zip";
+        write_zip(plug, {{"gtmf_plugins/p/p.dll", txt}});
+        std::string plug_id = mm.import_mod(plug).id;
+        auto collides = [&](const std::string& id) {
+            try { mm.enable_mod(id); } catch (const FileCollisionError&) { return !mm.get_mod(id).enabled; }
+            return false;
+        };
+        CHECK(collides(plug_id));
+        CHECK(bytes(gd / "dbghelp.dll") == txt);
+        mm.disable_mod(kit_id);
+        mm.enable_mod(plug_id);
+        CHECK(collides(kit_id));
+        CHECK(bytes(gd / "dbghelp.dll") == std::vector<uint8_t>{'L'});
+        CHECK(!fs::exists(gd / "dinput8.dll"));
+
+        // Clear refusals instead of a healthy-looking mod that does nothing
+        fs::path loose = ws.root / "loose.zip", sz = ws.root / "old.7z", mp = ws.root / "mp.zip";
+        write_zip(loose, {{"sound.flatdata", txt}});
+        write_bytes(sz, {'7', 'z', 0xBC, 0xAF, 0x27, 0x1C});
+        write_zip(mp, {{"mpmod1/Enable.bat", txt}, {"mpmod1/x.dll", txt}});
+        CHECK(refused(loose, "no complete addon"));
+        CHECK(refused(sz, "Extract it first"));
+        CHECK(refused(mp, "own installer"));
+
+        // Old wrong imports are recognised and repaired in place
+        fs::path st2 = ws.root / "store2", gd2 = ws.root / "game2";
+        write_bytes(gd2 / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd2 / "starter_x64.exe", "EXE");
+        write_bytes(st2 / "mods/old/root/core/desc.addpack", make_desc("Old", "Author", "old_path", 100));
+        write_bytes(st2 / "mods/old/root/core/shared/packed_data/a.flatdata", txt);
+        write_bytes(gd2 / "core/desc.addpack", txt);
+        write_bytes(gd2 / "core/shared/packed_data/a.flatdata", txt);
+        write_text(st2 / "state.json", R"({"schema_version":2,"mods":[{"id":"old","name":"Old","kind":"dll","enabled":true,)"
+            R"("root_files":["core/desc.addpack","core/shared/packed_data/a.flatdata"],)"
+            R"("deployed_root_files":["core/desc.addpack","core/shared/packed_data/a.flatdata"]}],"presets":[]})");
+        ModManager mm2(gd2, st2, idle);
+        CHECK(mm2.check_mod_health(mm2.get_mod("old")) == "misplaced");
+        rec = mm2.repair_mod("old");
+        CHECK(rec.kind == "addon" && rec.enabled && mm2.check_mod_health(rec) == "ok");
+        CHECK(!fs::exists(gd2 / "core"));
+        CHECK(fs::is_regular_file(gd2 / "data/addons/old_path/desc.addpack"));
+        std::cout << "  [PASS] Community package layouts, refusals, requirements, and repair of old imports\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

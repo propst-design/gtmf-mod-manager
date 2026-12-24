@@ -68,6 +68,8 @@ my_tank_mod.gt3ext
     └── loc_eng/...
 ```
 
+A readme or outer folder around `core/` is fine, and so is a `.zip` holding one or more `.gt3ext` files (each becomes its own mod). `.7z` and `.rar` are not supported.
+
 **What the manager does automatically:**
 - Reads `name`, `authors`, and `version` from `desc.addpack` (or `gtmf_mod.json` if present).
 - Deploys to `data/addons/<addon_folder>/` when enabled and removes it cleanly when disabled.

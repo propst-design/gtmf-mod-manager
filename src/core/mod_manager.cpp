@@ -58,6 +58,28 @@ const std::vector<std::string> kKnownProxyDlls = {
     "dinput8.dll", "version.dll", "winmm.dll", "dxgi.dll", "d3d11.dll", "dsound.dll",
 };
 
+// Folders with a fixed place in the game folder. A package's outer wrapper folder can be dropped, these cannot.
+const std::unordered_set<std::string> kGameRootDirs = {
+    "data", "bin", "docs", "new_updates", "root", "users", "gtmf_plugins", "modkit", "mpmod1",
+};
+
+const std::unordered_set<std::string> kNestedPackageExts = {".gt3ext", ".gt2extension"};
+const std::unordered_set<std::string> kDocExts = {
+    ".txt", ".md", ".pdf", ".rtf", ".doc", ".docx", ".url", ".htm", ".html", ".nfo", ".png", ".jpg", ".jpeg",
+};
+
+// Community mods that only work together with another mod, keyed by addon folder
+struct KnownRequirement { std::string addon_folder; std::string name; };
+const std::unordered_map<std::string, std::vector<KnownRequirement>> kKnownRequirements = {
+    {"achtung_panzer_ostfront_mius_database", {{"achtung_panzer_ostfront_mius_configs", "Achtung Panzer Ostfront Mius Configs"}}},
+    {"achtung_panzer_ostfront_mius_configs", {{"achtung_panzer_ostfront_mius_database", "Achtung Panzer Ostfront Mius DataBase"}}},
+    // "splitter winter helm", a submod of the two above
+    {"50fc2213_7067_4345_94d6_03d59597d9d6", {
+        {"achtung_panzer_ostfront_mius_configs", "Achtung Panzer Ostfront Mius Configs"},
+        {"achtung_panzer_ostfront_mius_database", "Achtung Panzer Ostfront Mius DataBase"},
+    }},
+};
+
 const std::unordered_set<std::string> kUserConfigExts = {
     ".ini", ".cfg", ".json", ".toml",
 };
@@ -229,6 +251,15 @@ bool is_manual_helper_file(const std::string& rel) {
 void extract_zip_safely(const fs::path& zip_path, const fs::path& target_dir) {
     mz_zip_archive zip = {};
     std::vector<uint8_t> zip_bytes = read_file_bytes(zip_path);
+    auto starts_with = [&](std::initializer_list<uint8_t> magic) {
+        return zip_bytes.size() >= magic.size() && std::equal(magic.begin(), magic.end(), zip_bytes.begin());
+    };
+    if (starts_with({'7', 'z', 0xBC, 0xAF}) || starts_with({'R', 'a', 'r', '!'})) {
+        throw ModManagerError(
+            zip_path.filename().u8string() + " is a .7z / .rar archive, which the Mod Manager can't open. "
+            "Extract it first, then add the extracted folder or .gt3ext file."
+        );
+    }
     if (zip_bytes.empty() || !mz_zip_reader_init_mem(&zip, zip_bytes.data(), zip_bytes.size(), 0)) {
         throw ModManagerError("Not a valid ZIP / .gt3ext / .gt2extension archive: " + zip_path.filename().u8string());
     }
@@ -337,30 +368,105 @@ bool is_path_equal_or_inside(const fs::path& candidate, const fs::path& ancestor
     return c.size() == a.size() || c[a.size()] == L'\\' || c[a.size()] == L'/';
 }
 
-ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::string& default_name) {
-    ModManifestMeta outer_manifest = read_mod_manifest(root);
+bool contains_flatdata(const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return false;
+    for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
+        if (e.is_regular_file(ec) && to_lower(e.path().extension().u8string()) == ".flatdata") return true;
+    }
+    return false;
+}
 
+bool is_addon_root(const fs::path& dir) {
+    std::error_code ec;
+    return fs::is_regular_file(dir / "desc.addpack", ec) || contains_flatdata(dir / "shared");
+}
+
+// Steps through outer wrapper folders ("MyMod v1.2/..."), ignoring readmes and pictures beside them
+fs::path skip_wrapper_folders(const fs::path& root) {
     fs::path cur = root;
-    for (int depth = 0; depth < 3; ++depth) {
+    for (int depth = 0; depth < 4 && !is_addon_root(cur); ++depth) {
         std::vector<fs::path> entries;
         for (const auto& e : fs::directory_iterator(cur)) {
             std::string low = to_lower(e.path().filename().u8string());
-            if (!kIgnoredImportNames.count(low)) {
-                entries.push_back(e.path());
-            }
+            if (kIgnoredImportNames.count(low) || low == "gtmf_mod.json") continue;
+            if (e.is_regular_file() && (has_extension_in(low, kDocExts) || is_manual_helper_file(low))) continue;
+            entries.push_back(e.path());
         }
-        if (entries.size() == 1 && fs::is_directory(entries[0])) {
-            std::string only = to_lower(entries[0].filename().u8string());
-            if (only != "data" && only != "shared" && only != "loc_eng" && only != "loc_rus" && only != "loc_pol") {
-                cur = entries[0];
-                if (only == "core") break; // standard .gt3ext / .gt2extension wrapper
-                continue;
-            }
-        }
-        break;
+        if (entries.size() != 1 || !fs::is_directory(entries[0])) break;
+        std::string only = to_lower(entries[0].filename().u8string());
+        if (kGameRootDirs.count(only) || only == "shared" || only.rfind("loc_", 0) == 0) break;
+        cur = entries[0];
     }
+    return cur;
+}
+
+// Every addon in the tree, wherever the author put it. Inside data/ only data/addons/<name> counts,
+// because data/common and the like are overrides of the game's own files.
+void find_addon_roots(const fs::path& dir, std::vector<fs::path>& out, int depth = 0) {
+    if (is_addon_root(dir)) {
+        out.push_back(dir);
+        return;
+    }
+    if (depth >= 6) return;
+    std::vector<fs::path> subs;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.is_directory()) subs.push_back(e.path());
+    }
+    std::sort(subs.begin(), subs.end());
+    for (const auto& sub : subs) {
+        std::string low = to_lower(sub.filename().u8string());
+        if (kIgnoredImportNames.count(low) || low == "gtmf_plugins" || low == "modkit") continue;
+        if (low != "data") {
+            find_addon_roots(sub, out, depth + 1);
+            continue;
+        }
+        std::error_code ec;
+        if (!fs::is_directory(sub / "addons", ec)) continue;
+        std::vector<fs::path> addons;
+        for (const auto& e : fs::directory_iterator(sub / "addons")) {
+            if (e.is_directory() && !kOfficialAddonFolders.count(to_lower(e.path().filename().u8string()))) addons.push_back(e.path());
+        }
+        std::sort(addons.begin(), addons.end());
+        for (const auto& addon : addons) find_addon_roots(addon, out, depth + 2);
+    }
+}
+
+// Files that would silently do nothing (or land in the wrong folder) if copied into the game folder as they are
+void require_placeable(const std::unordered_map<std::string, fs::path>& files, bool has_manifest) {
+    bool placed = has_manifest;
+    for (const auto& [rel, _] : files) {
+        std::string low = to_lower(rel);
+        std::string top = low.substr(0, low.find('/'));
+        if (top != "data" && has_extension_in(low, {".flatdata", ".addpack", ".loc_def"})) {
+            throw ModManagerError(
+                "Found game data ('" + rel + "') but no complete addon around it, so the game would not load it. "
+                "Look for a .gt3ext version of this mod, or ask its author for one."
+            );
+        }
+        bool top_level = low.find('/') == std::string::npos;
+        if (is_functional_mod_file(rel) && (top_level || (kGameRootDirs.count(top) && top != "mpmod1"))) placed = true;
+    }
+    if (!placed) {
+        throw ModManagerError(
+            "Can't tell where this mod's files belong in the game folder. "
+            "It probably has its own installer or instructions: check its readme."
+        );
+    }
+}
+
+ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::string& default_name) {
+    ModManifestMeta outer_manifest = read_mod_manifest(root);
+
+    fs::path cur = skip_wrapper_folders(root);
+    const fs::path base = cur;
+    std::vector<fs::path> addon_roots;
+    find_addon_roots(cur, addon_roots);
+    const bool in_data = addon_roots.size() == 1 && is_path_equal_or_inside(addon_roots[0], cur / "data" / "addons");
+    if (addon_roots.size() == 1 && !in_data) cur = addon_roots[0];
 
     ModManifestMeta manifest = read_mod_manifest(cur);
+    if (!manifest.present) manifest = read_mod_manifest(base);
     if (!manifest.present && outer_manifest.present) manifest = outer_manifest;
 
     auto apply_manifest = [&](ClassifiedPackage& pkg) {
@@ -380,15 +486,7 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
     azcf::AddonDescMeta meta;
 
     bool has_desc = fs::is_regular_file(cur / "desc.addpack");
-    bool has_shared_packed = fs::is_directory(cur / "shared" / "packed_data");
-    if (!has_shared_packed && fs::is_directory(cur / "shared")) {
-        for (const auto& e : fs::recursive_directory_iterator(cur / "shared")) {
-            if (e.is_regular_file() && to_lower(e.path().extension().u8string()) == ".flatdata") {
-                has_shared_packed = true;
-                break;
-            }
-        }
-    }
+    bool has_shared_packed = fs::is_directory(cur / "shared" / "packed_data") || contains_flatdata(cur / "shared");
 
     if (has_desc || has_shared_packed) {
         res.kind = "addon";
@@ -407,6 +505,22 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
         res.name = meta.name_utf8.empty() ? default_name : meta.name_utf8;
         res.authors = meta.authors_utf8;
         res.version = meta.version;
+        // A DLL shipped next to the addon folder belongs to the same mod
+        if (cur != base) {
+            bool has_dll = false;
+            for (const auto& rel : iter_files_rel(base)) {
+                fs::path abs_p = base / fs::u8path(rel);
+                if (is_path_equal_or_inside(abs_p, cur) || is_manual_helper_file(rel) || has_extension_in(rel, kDocExts)) continue;
+                if (has_extension_in(rel, {".dll", ".asi"})) has_dll = true;
+                res.root_files_map[rel] = abs_p;
+            }
+            if (has_dll) {
+                require_placeable(res.root_files_map, manifest.present);
+                res.kind = "hybrid";
+            } else {
+                res.root_files_map.clear();
+            }
+        }
         apply_manifest(res);
         return res;
     }
@@ -461,6 +575,7 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
                 "Could not find Graviteam mod files (desc.addpack, .flatdata, .dll, .asi, or data/ overrides) in the selected package."
             );
         }
+        require_placeable(res.root_files_map, manifest.present);
         // Detect universal plugin mods:
         //   1) gtmf_mod.json explicitly declares "kind": "plugin"
         //   2) files live under gtmf_plugins/
@@ -516,6 +631,61 @@ ClassifiedPackage classify_extracted_tree(const fs::path& root, const std::strin
         res.root_files_map = std::move(normalized);
     }
     return res;
+}
+
+// Splits an extracted download into the mods it holds: .gt3ext files inside a zip, several addon folders, or just one mod.
+// `tree` is the extracted download; `work` receives the contents of nested archives. Both must outlive the result.
+std::vector<ClassifiedPackage> classify_package(const fs::path& tree, const fs::path& work, const std::string& default_name) {
+    std::vector<ClassifiedPackage> out;
+    // A mod shipped both packed and unpacked (VAPOSM) shows up twice with the same addon folder: keep the first
+    auto add = [&](ClassifiedPackage pkg) {
+        for (const auto& seen : out) {
+            if (!pkg.addon_src.empty() && !seen.addon_src.empty() && seen.addon_folder_hint == pkg.addon_folder_hint) return;
+        }
+        out.push_back(std::move(pkg));
+    };
+
+    int n = 0;
+    for (const auto& rel : iter_files_rel(tree)) {
+        if (!has_extension_in(rel, kNestedPackageExts)) continue;
+        fs::path nested = tree / fs::u8path(rel);
+        fs::path dir = work / std::to_string(n++);
+        extract_zip_safely(nested, dir);
+        add(classify_extracted_tree(dir, nested.stem().u8string()));
+        fs::remove(nested);
+    }
+
+    std::vector<fs::path> roots;
+    find_addon_roots(tree, roots);
+    bool loose_code = false;
+    for (const auto& rel : iter_files_rel(tree)) {
+        fs::path abs_p = tree / fs::u8path(rel);
+        bool in_addon = std::any_of(roots.begin(), roots.end(), [&](const fs::path& r) { return is_path_equal_or_inside(abs_p, r); });
+        if (!in_addon && has_extension_in(rel, {".dll", ".asi"})) loose_code = true;
+    }
+
+    if (roots.size() > 1) {
+        if (loose_code) {
+            throw ModManagerError("This package mixes several addons with DLL files. Extract it and add each part separately.");
+        }
+        for (const auto& r : roots) {
+            std::string folder = r.filename().u8string();
+            if (to_lower(folder) == "core") folder = r.parent_path().filename().u8string();
+            add(classify_extracted_tree(r, folder));
+        }
+    } else if (out.empty() || !roots.empty() || loose_code) {
+        add(classify_extracted_tree(tree, default_name));
+    }
+    return out;
+}
+
+// Imported by v1.11.0 or older as loose game-folder files although it is an addon
+bool is_misplaced_addon(const ModRecord& mod) {
+    if (mod.kind != "dll") return false;
+    return std::any_of(mod.root_files.begin(), mod.root_files.end(), [](const std::string& rel) {
+        std::string low = to_lower(rel);
+        return low.rfind("data/", 0) != 0 && has_extension_in(low, {".addpack", ".flatdata"});
+    });
 }
 
 json mod_to_json(const ModRecord& m) {
@@ -768,6 +938,7 @@ std::vector<std::pair<std::string, uint32_t>> ModManager::get_registered_addon_p
 }
 
 std::string ModManager::check_mod_health(const ModRecord& mod) const {
+    if (is_misplaced_addon(mod)) return "misplaced";
     if (!mod.enabled) return "disabled";
     std::error_code ec;
 
@@ -1011,6 +1182,15 @@ std::string ModManager::unique_addon_folder(const std::string& base, const std::
 }
 
 ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after, ImportMode mode) {
+    auto res = import_package(source_path, mode);
+    if (res.imported.empty()) {
+        if (!res.duplicates.empty()) throw res.duplicates.front();
+        throw ModManagerError(res.errors.empty() ? "Selected archive or folder is empty." : res.errors.front());
+    }
+    return enable_after ? enable_mod(res.imported.front().id) : res.imported.front();
+}
+
+ImportResult ModManager::import_package(const fs::path& source_path, ImportMode mode, const std::string& only) {
     fs::path src = fs::weakly_canonical(source_path);
     std::error_code ec;
     if (!fs::exists(src, ec)) {
@@ -1018,36 +1198,52 @@ ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after,
     }
 
     TempDirGuard tmp;
+    const fs::path tree = tmp.path / "pkg";
     std::string default_name;
     if (fs::is_regular_file(src, ec)) {
-        extract_zip_safely(src, tmp.path);
+        extract_zip_safely(src, tree);
         default_name = src.stem().u8string();
     } else if (fs::is_directory(src, ec)) {
-        safe_copy_tree(src, tmp.path);
+        safe_copy_tree(src, tree);
         default_name = src.filename().u8string();
     } else {
         throw ModManagerError("Unsupported source: " + src.u8string());
     }
 
-    auto cls = classify_extracted_tree(tmp.path, default_name);
-    if (mode != ImportMode::Separate) {
-        int match = find_import_match(cls);
-        if (match >= 0) {
+    const std::string note = src.filename().u8string();
+    ImportResult result;
+    for (const auto& cls : classify_package(tree, tmp.path / "nested", default_name)) {
+        if (!only.empty() && cls.suggested_id != only) continue;
+        try {
+            int match = mode == ImportMode::Separate ? -1 : find_import_match(cls);
+            if (match < 0) {
+                result.imported.push_back(add_package(cls, note));
+                continue;
+            }
             const ModRecord existing = mods_[match];
             if (mode == ImportMode::Ask) {
-                throw DuplicateModError(
+                DuplicateModError dup(
                     existing.id, existing.name,
                     !existing.installed_tag.empty() ? existing.installed_tag : existing.version,
                     cls.name, cls.version
                 );
+                dup.package_key = cls.suggested_id;
+                result.duplicates.push_back(std::move(dup));
+                continue;
             }
             // Keep source_repo so GitHub updates still work, but drop the tag: this copy is a local file
-            return replace_payload(
-                existing.id, cls, cls.name, cls.authors, cls.version,
-                existing.source_repo, "", src.filename().u8string()
-            );
+            result.imported.push_back(replace_payload(
+                existing.id, cls, cls.name, cls.authors, cls.version, existing.source_repo, "", note
+            ));
+        } catch (const std::exception& ex) {
+            result.errors.push_back(ex.what());
         }
     }
+    return result;
+}
+
+ModRecord ModManager::add_package(const ClassifiedPackage& cls, const std::string& source_note) {
+    std::error_code ec;
     std::string id = unique_id(cls.suggested_id);
     fs::path stage = mod_stage_dir(id);
     if (fs::exists(stage, ec)) fs::remove_all(stage);
@@ -1098,14 +1294,10 @@ ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after,
         rec.version = cls.version;
         rec.root_files = root_files;
         rec.added_at = now_iso();
-        rec.source_note = src.filename().u8string();
+        rec.source_note = source_note;
         rec.description = cls.description;
         mods_.push_back(rec);
         save_state();
-
-        if (enable_after) {
-            return enable_mod(rec.id);
-        }
         return rec;
     } catch (...) {
         fs::remove_all(stage, ec);
@@ -1131,9 +1323,13 @@ ModRecord ModManager::install_or_update_from_github(
 
     // Extract & classify into temp first so invalid downloads never disturb existing installed mods
     TempDirGuard tmp;
-    extract_zip_safely(src, tmp.path);
+    extract_zip_safely(src, tmp.path / "pkg");
     std::string def_name = !fallback_name.empty() ? fallback_name : src.stem().u8string();
-    auto cls = classify_extracted_tree(tmp.path, def_name);
+    auto packages = classify_package(tmp.path / "pkg", tmp.path / "nested", def_name);
+    if (packages.size() != 1) {
+        throw ModManagerError("This release holds several mods. Download it from GitHub and drop it onto the Mod Manager instead.");
+    }
+    const ClassifiedPackage& cls = packages.front();
 
     // Locate existing tracked mod by source_repo or preferred_id / suggested_id
     int existing_idx = -1;
@@ -1202,6 +1398,12 @@ int ModManager::find_import_match(const ClassifiedPackage& cls) const {
     const std::string id = to_lower(cls.suggested_id);
     for (size_t i = 0; i < mods_.size(); ++i) {
         if (to_lower(mods_[i].id) == id) return static_cast<int>(i);
+    }
+    if (!cls.addon_src.empty()) { // same addon folder = same mod, whatever the file was called
+        const std::string folder = to_lower(cls.addon_folder_hint);
+        for (size_t i = 0; i < mods_.size(); ++i) {
+            if (to_lower(mods_[i].addon_folder) == folder) return static_cast<int>(i);
+        }
     }
     const std::string base = strip_version_suffix(id);
     for (size_t i = 0; i < mods_.size(); ++i) {
@@ -1321,6 +1523,14 @@ ModRecord ModManager::enable_mod(const std::string& mod_id) {
     if (mod.kind == "dll" || mod.kind == "plugin" || mod.kind == "hybrid") {
         files_to_deploy = iter_files_rel(stage / "root");
         check_root_collisions(mod.id, files_to_deploy);
+        for (const auto& rel : files_to_deploy) {
+            if (to_lower(rel) == "dbghelp.dll" && plugin_loader_active()) {
+                throw FileCollisionError(
+                    "Conflict on 'dbghelp.dll': '" + mod.name + "' and the Mod Manager's plugin loader both need this file. "
+                    "Turn off your PLUGIN mods first."
+                );
+            }
+        }
     }
 
     if (mod.kind == "addon" || mod.kind == "hybrid") {
@@ -1458,9 +1668,49 @@ ModRecord ModManager::toggle_mod(const std::string& mod_id) {
 
 ModRecord ModManager::repair_mod(const std::string& mod_id) {
     require_game_closed();
-    const auto& mod = get_mod(mod_id);
+    const ModRecord mod = get_mod(mod_id);
+    if (is_misplaced_addon(mod)) {
+        // The staged copy still holds the whole download, so it can be read again the right way
+        TempDirGuard tmp;
+        safe_copy_tree(mod_stage_dir(mod.id) / "root", tmp.path / "pkg");
+        auto packages = classify_package(tmp.path / "pkg", tmp.path / "nested", mod.name);
+        if (packages.size() != 1 || packages.front().addon_src.empty()) {
+            throw ModManagerError("'" + mod.name + "' can't be repaired. Remove it, then add its original file again.");
+        }
+        const auto& cls = packages.front();
+        return replace_payload(
+            mod.id, cls, cls.name, cls.authors, cls.version, mod.source_repo, mod.installed_tag, mod.source_note
+        );
+    }
     if (!mod.enabled) return mod;
     return enable_mod(mod_id);
+}
+
+std::vector<std::string> ModManager::missing_requirements(const ModRecord& mod) const {
+    std::vector<std::string> missing;
+    if (!mod.enabled) return missing;
+    auto it = kKnownRequirements.find(to_lower(mod.addon_folder));
+    if (it != kKnownRequirements.end()) {
+        for (const auto& need : it->second) {
+            bool ok = std::any_of(mods_.begin(), mods_.end(), [&](const ModRecord& m) {
+                return m.enabled && to_lower(m.addon_folder) == need.addon_folder;
+            });
+            if (!ok) missing.push_back(need.name);
+        }
+    }
+    auto owns = [](const ModRecord& m, const std::string& prefix) {
+        return std::any_of(m.root_files.begin(), m.root_files.end(), [&](const std::string& rel) {
+            return to_lower(rel).rfind(prefix, 0) == 0;
+        });
+    };
+    // modkit/mods/*.dll are loaded by the modkit's own dbghelp.dll + dinput8.dll pair
+    if (owns(mod, "modkit/mods/") && !owns(mod, "dbghelp.dll")) {
+        bool ok = std::any_of(mods_.begin(), mods_.end(), [&](const ModRecord& m) {
+            return m.enabled && owns(m, "dbghelp.dll") && owns(m, "dinput8.dll");
+        });
+        if (!ok) missing.push_back("graviteam-tactics-modkit");
+    }
+    return missing;
 }
 
 void ModManager::remove_mod(const std::string& mod_id) {
