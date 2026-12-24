@@ -696,6 +696,129 @@ int main() {
         std::cout << "  [PASS] Adopted & legacy desc.addpack version update detection\n";
     }
 
+    // Test 10: Update All candidate matching, collection order, and sequential batch update flow
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+
+        // 1. Enabled DLL mod (has custom .ini edit)
+        fs::path coop_v1 = ws.root / "coop_v1.zip";
+        write_zip(coop_v1, {
+            {"dinput8.dll", {'C', '1'}},
+            {"gtmf_coop.ini", {'[', 'c', ']', '\n', 'i', 'p', '=', '1', '\n'}},
+        });
+        mm.install_or_update_from_github(coop_v1, "gtmf_coop", "propst-design/gtmf-coop", "v0.1.0", "GTMF Co-op", "propst-design", true);
+        write_text(gd / "gtmf_coop.ini", "[c]\nip=9.9.9.9\n");
+
+        // 2. Disabled DLL mod (must stay disabled after batch update)
+        fs::path trench_v1 = ws.root / "trench_v1.zip";
+        write_zip(trench_v1, {
+            {"winmm.dll", {'T', '1'}},
+            {"gtmf_trench.ini", {'[', 't', ']', '\n'}},
+        });
+        mm.install_or_update_from_github(trench_v1, "gtmf_trench_dig", "propst-design/gtmf-trench-dig", "v0.1.0", "Trench Dig", "propst-design", false);
+
+        // 3. Enabled Addon mod (adopted legacy v1.00 version)
+        fs::path t2_v1 = ws.root / "t2_v1.zip";
+        write_zip(t2_v1, {
+            {"data/addons/tiger2/desc.addpack", make_desc("Tiger II Mod", "Author", "tiger2", 100)},
+            {"data/addons/tiger2/shared/packed_data/tabs_t2.flatdata", make_flatdata({{"techn_pz6b", "config"}})},
+        });
+        mm.import_mod(t2_v1, true);
+
+        // 4. Up-to-date mod + 5. Local-only mod not in catalog
+        fs::path gore_v1 = ws.root / "gore_v1.zip";
+        write_zip(gore_v1, {
+            {"data/addons/gore_mod/desc.addpack", make_desc("Gore Mod", "Author", "gore_mod", 100)},
+            {"data/addons/gore_mod/shared/packed_data/tabs_g.flatdata", make_flatdata({{"parts", "config"}})},
+        });
+        mm.install_or_update_from_github(gore_v1, "gore_mod", "propst-design/gtmf-gore-mod", "v1.2.0", "Gore Mod", "propst-design", true);
+
+        fs::path local_v1 = ws.root / "local_mod.zip";
+        write_zip(local_v1, {{"local_hook.dll", {'L', '1'}}});
+        mm.import_mod(local_v1, false);
+
+        // Build mock catalog
+        fs::path coop_v2 = ws.root / "coop_v2.zip";
+        write_zip(coop_v2, {
+            {"dinput8.dll", {'C', '2'}},
+            {"gtmf_coop.ini", {'[', 'c', ']', '\n', 'i', 'p', '=', '0', '\n'}},
+        });
+        fs::path trench_v2 = ws.root / "trench_v2.zip";
+        write_zip(trench_v2, {
+            {"winmm.dll", {'T', '2'}},
+            {"gtmf_trench.ini", {'[', 't', ']', '\n'}},
+        });
+        fs::path t2_v2 = ws.root / "t2_v2.zip";
+        write_zip(t2_v2, {
+            {"data/addons/tiger2/desc.addpack", make_desc("Tiger II Mod", "Author", "tiger2", 100)},
+            {"data/addons/tiger2/shared/packed_data/tabs_t2.flatdata", make_flatdata({{"techn_pz6b", "config"}})},
+        });
+
+        std::vector<updater::CatalogModEntry> catalog = {
+            {"gtmf_coop", "propst-design/gtmf-coop", "GTMF Co-op", "dll", "propst-design", "", true, "v0.2.0", "", "coop_v2.zip", "https://example.invalid/coop_v2.zip", 100, ""},
+            {"gtmf_trench_dig", "propst-design/gtmf-trench-dig", "Trench Dig", "dll", "propst-design", "", true, "v0.2.0", "", "trench_v2.zip", "https://example.invalid/trench_v2.zip", 100, ""},
+            {"tiger2", "propst-design/gtmf-tiger2", "Tiger II Mod", "addon", "propst-design", "", true, "v0.3.0", "", "t2_v2.zip", "https://example.invalid/t2_v2.zip", 100, ""},
+            {"gore_mod", "propst-design/gtmf-gore-mod", "Gore Mod", "addon", "propst-design", "", true, "v1.2.0", "", "gore_v1.zip", "https://example.invalid/gore_v1.zip", 100, ""},
+            {"offline_mod", "propst-design/offline-mod", "Offline Mod", "addon", "propst-design", "", true, "v2.0.0", "", "", "", 0, "offline"},
+        };
+
+        // Matching helper checks: source_repo (case-insensitive) takes precedence over id, fallback to id, nullptr for unknown
+        const auto* matched_repo = updater::find_catalog_entry_for_mod(catalog, "wrong_id", "PROPST-DESIGN/GTMF-COOP");
+        CHECK(matched_repo != nullptr && matched_repo->id == "gtmf_coop");
+        const auto* matched_id = updater::find_catalog_entry_for_mod(catalog, "TIGER2", "");
+        CHECK(matched_id != nullptr && matched_id->repo == "propst-design/gtmf-tiger2");
+        CHECK(updater::find_catalog_entry_for_mod(catalog, "local_mod", "") == nullptr);
+
+        auto build_candidates = [&]() {
+            std::vector<updater::ModUpdateCandidate> cands;
+            for (const auto& m : mm.mods()) {
+                cands.push_back({m.id, m.name, m.source_repo, m.installed_tag, m.version, m.source_note});
+            }
+            return cands;
+        };
+
+        auto queue = updater::collect_updatable_mods(build_candidates(), catalog);
+        CHECK(queue.size() == 3);
+        CHECK(queue[0].mod_id == "gtmf_coop" && queue[0].catalog_entry.latest_tag == "v0.2.0");
+        CHECK(queue[1].mod_id == "gtmf_trench_dig" && queue[1].catalog_entry.latest_tag == "v0.2.0");
+        CHECK(queue[2].mod_id == "tiger2" && queue[2].catalog_entry.latest_tag == "v0.3.0");
+
+        // Simulate sequential batch execution
+        std::unordered_map<std::string, fs::path> mock_downloads = {
+            {"propst-design/gtmf-coop", coop_v2},
+            {"propst-design/gtmf-trench-dig", trench_v2},
+            {"propst-design/gtmf-tiger2", t2_v2},
+        };
+        for (const auto& item : queue) {
+            mm.install_or_update_from_github(
+                mock_downloads.at(item.catalog_entry.repo),
+                item.mod_id,
+                item.catalog_entry.repo,
+                item.catalog_entry.latest_tag,
+                item.catalog_entry.name,
+                item.catalog_entry.author,
+                true
+            );
+        }
+
+        CHECK(mm.mods().size() == 5);
+        CHECK(mm.mods()[0].id == "gtmf_coop" && mm.mods()[0].installed_tag == "v0.2.0" && mm.mods()[0].enabled);
+        CHECK(mm.mods()[1].id == "gtmf_trench_dig" && mm.mods()[1].installed_tag == "v0.2.0" && !mm.mods()[1].enabled);
+        CHECK(mm.mods()[2].id == "tiger2" && mm.mods()[2].installed_tag == "v0.3.0" && mm.mods()[2].enabled);
+        CHECK(read_text(gd / "dinput8.dll") == "C2");
+        CHECK(read_text(gd / "gtmf_coop.ini").find("9.9.9.9") != std::string::npos);
+        CHECK(!fs::exists(gd / "winmm.dll"));
+        CHECK(updater::collect_updatable_mods(build_candidates(), catalog).empty());
+
+        std::cout << "  [PASS] Update All candidate matching, order, .ini/disabled preservation, and batch flow\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

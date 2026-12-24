@@ -276,6 +276,15 @@ struct AppHost {
     std::atomic<bool> catalog_manual_refresh{false};
     std::atomic<bool> catalog_installing{false};
     std::string catalog_installing_repo;
+    std::atomic<uint64_t> download_seq{0};
+
+    // UI-thread-only sequential "Update All" queue
+    bool batch_updating = false;
+    std::vector<gtmf::updater::PendingModUpdate> batch_queue;
+    size_t batch_index = 0;
+    int batch_succeeded = 0;
+    std::vector<std::string> batch_failed_names;
+    std::string batch_last_error;
 
     void start_fetch_catalog(bool force) {
         if (catalog_loading.exchange(true)) return;
@@ -301,6 +310,53 @@ struct AppHost {
         }).detach();
     }
 
+    void start_github_download(
+        const gtmf::updater::CatalogModEntry& base,
+        const std::string& preferred_id,
+        const std::string& status_msg
+    ) {
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            catalog_installing_repo = base.repo;
+        }
+        HWND target = hwnd;
+        uint64_t seq = ++download_seq;
+        push_state(status_msg, "info");
+        std::thread([this, target, base, preferred_id, seq]() {
+            PendingGitHubInstall res;
+            res.repo = base.repo;
+            res.preferred_id = preferred_id;
+            res.name = base.name;
+            res.author = base.author;
+
+            auto rel = base.asset_url.empty() ? gtmf::updater::fetch_repo_mod_release(base) : base;
+            if (rel.asset_url.empty()) {
+                res.error = rel.error.empty() ? ("No downloadable release archive found for " + base.repo) : rel.error;
+            } else {
+                res.tag = rel.latest_tag;
+                if (res.name.empty()) res.name = rel.name;
+                wchar_t tmp_base[MAX_PATH] = {};
+                GetTempPathW(MAX_PATH, tmp_base);
+                std::wstring ext = L".zip";
+                std::string aname = rel.asset_name;
+                if (aname.size() >= 7 && _stricmp(aname.c_str() + aname.size() - 7, ".gt3ext") == 0) ext = L".gt3ext";
+                res.temp_zip = fs::path(tmp_base) / (L"gtmf_gh_mod_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(seq) + ext);
+                std::string err;
+                if (gtmf::updater::download_mod_archive(rel.asset_url, res.temp_zip, err)) {
+                    res.ok = true;
+                } else {
+                    res.error = "Download failed: " + err;
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lk(catalog_mtx);
+                pending_gh_install = std::move(res);
+            }
+            if (target && IsWindow(target)) PostMessageW(target, kMsgCatalogInstallDone, 0, 0);
+        }).detach();
+    }
+
     void start_github_install(const std::string& repo_input, const std::string& preferred_id_in = "") {
         if (!manager) {
             push_state("Please select your game folder first.", "warn");
@@ -310,7 +366,7 @@ struct AppHost {
             push_state("Close Graviteam Tactics before installing or updating mods.", "error");
             return;
         }
-        if (catalog_installing.exchange(true)) return;
+        if (batch_updating || catalog_installing.exchange(true)) return;
 
         // Normalize repo (accepts "owner/repo" or "https://github.com/owner/repo")
         std::string repo = repo_input;
@@ -329,7 +385,6 @@ struct AppHost {
         base.repo = repo;
         {
             std::lock_guard<std::mutex> lk(catalog_mtx);
-            catalog_installing_repo = repo;
             for (const auto& e : catalog_entries) {
                 if (_stricmp(e.repo.c_str(), repo.c_str()) == 0) {
                     base = e;
@@ -338,41 +393,96 @@ struct AppHost {
             }
         }
 
-        HWND target = hwnd;
-        push_state("Downloading latest release from " + repo + "...", "info");
-        std::thread([this, target, base]() {
-            PendingGitHubInstall res;
-            res.repo = base.repo;
-            res.preferred_id = base.id;
-            res.name = base.name;
-            res.author = base.author;
+        start_github_download(base, base.id, "Downloading latest release from " + repo + "...");
+    }
 
-            auto rel = base.asset_url.empty() ? gtmf::updater::fetch_repo_mod_release(base) : base;
-            if (rel.asset_url.empty()) {
-                res.error = rel.error.empty() ? ("No downloadable release archive found for " + base.repo) : rel.error;
+    void start_next_batch_update() {
+        if (batch_index >= batch_queue.size()) {
+            std::string summary;
+            std::string kind = "ok";
+            if (batch_failed_names.empty()) {
+                summary = "Updated " + std::to_string(batch_succeeded) +
+                          (batch_succeeded == 1 ? " mod" : " mods") + " to latest GitHub releases.";
             } else {
-                res.tag = rel.latest_tag;
-                if (res.name.empty()) res.name = rel.name;
-                wchar_t tmp_base[MAX_PATH] = {};
-                GetTempPathW(MAX_PATH, tmp_base);
-                std::wstring ext = L".zip";
-                std::string aname = rel.asset_name;
-                if (aname.size() >= 7 && _stricmp(aname.c_str() + aname.size() - 7, ".gt3ext") == 0) ext = L".gt3ext";
-                res.temp_zip = fs::path(tmp_base) / (L"gtmf_gh_mod_" + std::to_wstring(GetCurrentProcessId()) + ext);
-                std::string err;
-                if (gtmf::updater::download_mod_archive(rel.asset_url, res.temp_zip, err)) {
-                    res.ok = true;
+                std::string joined;
+                for (size_t i = 0; i < batch_failed_names.size(); ++i) {
+                    if (i > 0) joined += ", ";
+                    joined += batch_failed_names[i];
+                }
+                if (batch_succeeded > 0) {
+                    summary = "Updated " + std::to_string(batch_succeeded) + " of " +
+                              std::to_string(batch_queue.size()) + " mods. Failed: " + joined + ".";
+                    kind = "warn";
                 } else {
-                    res.error = "Download failed: " + err;
+                    summary = "Update All failed (" + joined + "): " +
+                              (batch_last_error.empty() ? "unknown error" : batch_last_error);
+                    kind = "error";
                 }
             }
+            batch_updating = false;
+            batch_queue.clear();
+            push_state(summary, kind);
+            return;
+        }
 
-            {
-                std::lock_guard<std::mutex> lk(catalog_mtx);
-                pending_gh_install = std::move(res);
-            }
-            if (target && IsWindow(target)) PostMessageW(target, kMsgCatalogInstallDone, 0, 0);
-        }).detach();
+        if (!gtmf::proc::get_running_game_processes().empty()) {
+            batch_updating = false;
+            batch_queue.clear();
+            push_state(
+                "Stopped Update All: Graviteam Tactics is running (" + std::to_string(batch_succeeded) + " mod(s) updated before stopping).",
+                "error"
+            );
+            return;
+        }
+
+        const auto& item = batch_queue[batch_index];
+        if (catalog_installing.exchange(true)) return;
+        std::string status = "Updating " + std::to_string(batch_index + 1) + "/" +
+                             std::to_string(batch_queue.size()) + ": " + item.mod_name +
+                             " (" + item.catalog_entry.latest_tag + ")...";
+        start_github_download(item.catalog_entry, item.mod_id, status);
+    }
+
+    void start_update_all() {
+        if (!manager) {
+            push_state("Please select your game folder first.", "warn");
+            return;
+        }
+        if (!gtmf::proc::get_running_game_processes().empty()) {
+            push_state("Close Graviteam Tactics before installing or updating mods.", "error");
+            return;
+        }
+        if (catalog_installing.load() || batch_updating) return;
+        if (catalog_loading.load()) {
+            push_state("Wait for GitHub release check to finish...", "info");
+            return;
+        }
+
+        std::vector<gtmf::updater::ModUpdateCandidate> candidates;
+        candidates.reserve(manager->mods().size());
+        for (const auto& m : manager->mods()) {
+            candidates.push_back({m.id, m.name, m.source_repo, m.installed_tag, m.version, m.source_note});
+        }
+
+        std::vector<gtmf::updater::CatalogModEntry> catalog_snap;
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            catalog_snap = catalog_entries;
+        }
+
+        auto queue = gtmf::updater::collect_updatable_mods(candidates, catalog_snap);
+        if (queue.empty()) {
+            push_state("All tracked mods are already up to date.", "ok");
+            return;
+        }
+
+        batch_queue = std::move(queue);
+        batch_updating = true;
+        batch_index = 0;
+        batch_succeeded = 0;
+        batch_failed_names.clear();
+        batch_last_error.clear();
+        start_next_batch_update();
     }
 
     // Async auto-updater state
@@ -587,6 +697,9 @@ struct AppHost {
                 {"loading", catalog_loading.load()},
                 {"installing", catalog_installing.load()},
                 {"installing_repo", installing_repo},
+                {"batch_updating", batch_updating},
+                {"batch_current", batch_updating ? (batch_index + 1) : 0},
+                {"batch_total", batch_updating ? batch_queue.size() : 0},
                 {"entries", catalog_arr},
             }},
             {"update", {
@@ -626,18 +739,14 @@ struct AppHost {
             std::string mod_update_repo = m.source_repo;
             {
                 std::lock_guard<std::mutex> lk(catalog_mtx);
-                for (const auto& c : catalog_entries) {
-                    bool match =
-                        (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
-                        (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
-                    if (match && !c.latest_tag.empty() && !c.asset_url.empty()) {
-                        mod_update_repo = c.repo;
+                if (const auto* c = gtmf::updater::find_catalog_entry_for_mod(catalog_entries, m.id, m.source_repo)) {
+                    if (!c->latest_tag.empty() && !c->asset_url.empty()) {
+                        mod_update_repo = c->repo;
                         mod_untracked_ver = gtmf::updater::is_untracked_legacy_version(m.installed_tag, m.version, m.source_note);
-                        if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c.latest_tag)) {
+                        if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c->latest_tag)) {
                             mod_update_avail = true;
-                            mod_update_tag = c.latest_tag;
+                            mod_update_tag = c->latest_tag;
                         }
-                        break;
                     }
                 }
             }
@@ -741,6 +850,10 @@ struct AppHost {
             if (cmd == "fetch_catalog") {
                 bool force = req.value("force", false);
                 if (force) {
+                    if (catalog_installing.load() || batch_updating) {
+                        push_state("Wait for the current mod download/update to finish.", "warn");
+                        return;
+                    }
                     catalog_manual_refresh.store(true);
                     push_state("Checking GitHub releases...", "info");
                 }
@@ -751,11 +864,29 @@ struct AppHost {
                 start_github_install(req.at("repo").get<std::string>(), req.value("id", ""));
                 return;
             }
+            if (cmd == "update_all_mods") {
+                start_update_all();
+                return;
+            }
             if (cmd == "refresh") {
+                if (catalog_installing.load() || batch_updating) {
+                    push_state("Wait for the current mod download/update to finish.", "warn");
+                    return;
+                }
                 catalog_manual_refresh.store(true);
                 push_state("Checking for mod updates...", "info");
                 start_fetch_catalog(true);
                 return;
+            }
+            if (catalog_installing.load() || batch_updating) {
+                if (cmd == "toggle" || cmd == "repair" || cmd == "move" || cmd == "remove" ||
+                    cmd == "adopt_all" || cmd == "add_archive" || cmd == "add_folder" ||
+                    cmd == "drop" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
+                    cmd == "pick_store_dir" || cmd == "reset_store_dir" || cmd == "set_auto_merge" ||
+                    cmd == "launch_game" || cmd == "pick_game_dir") {
+                    push_state("Wait for the current mod download/update to finish.", "warn");
+                    return;
+                }
             }
             if (cmd == "pick_game_dir") {
                 auto picked = pick_folder_dialog(hwnd, L"Select Graviteam Tactics Game Folder (containing starter_x64.exe)");
@@ -1012,15 +1143,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         }
                         if (g_host->manager) {
                             for (const auto& m : g_host->manager->mods()) {
-                                for (const auto& c : g_host->catalog_entries) {
-                                    bool match =
-                                        (!m.source_repo.empty() && _stricmp(m.source_repo.c_str(), c.repo.c_str()) == 0) ||
-                                        (!c.id.empty() && _stricmp(m.id.c_str(), c.id.c_str()) == 0);
-                                    if (match && !c.latest_tag.empty() && !c.asset_url.empty()) {
-                                        if (gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c.latest_tag)) {
-                                            ++updates;
-                                        }
-                                        break;
+                                if (const auto* c = gtmf::updater::find_catalog_entry_for_mod(g_host->catalog_entries, m.id, m.source_repo)) {
+                                    if (!c->latest_tag.empty() && !c->asset_url.empty() &&
+                                        gtmf::updater::is_mod_update_available(m.installed_tag, m.version, m.source_note, c->latest_tag)) {
+                                        ++updates;
                                     }
                                 }
                             }
@@ -1050,23 +1176,44 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     g_host->catalog_installing_repo.clear();
                 }
                 g_host->catalog_installing.store(false);
+                bool installed_ok = false;
+                std::string err_msg;
+                std::string installed_msg;
                 if (!res.ok) {
-                    g_host->push_state(res.error.empty() ? "GitHub mod download failed." : res.error, "error");
+                    err_msg = res.error.empty() ? "GitHub mod download failed." : res.error;
                 } else if (g_host->manager) {
                     try {
                         auto rec = g_host->manager->install_or_update_from_github(
                             res.temp_zip, res.preferred_id, res.repo, res.tag, res.name, res.author, true
                         );
-                        g_host->push_state(
-                            "Installed & enabled '" + rec.name + "' (" + (res.tag.empty() ? rec.version : res.tag) + ").",
-                            "ok"
-                        );
+                        std::string ver_label = res.tag.empty() ? rec.version : res.tag;
+                        installed_msg = rec.enabled
+                            ? ("Installed & enabled '" + rec.name + "' (" + ver_label + ").")
+                            : ("Updated '" + rec.name + "' (" + ver_label + ", kept disabled).");
+                        installed_ok = true;
                     } catch (const std::exception& ex) {
-                        g_host->push_state(ex.what(), "error");
+                        err_msg = ex.what();
                     }
                 }
                 std::error_code ec;
                 if (!res.temp_zip.empty()) fs::remove(res.temp_zip, ec);
+
+                if (g_host->batch_updating) {
+                    if (installed_ok) {
+                        ++g_host->batch_succeeded;
+                    } else if (g_host->batch_index < g_host->batch_queue.size()) {
+                        g_host->batch_failed_names.push_back(g_host->batch_queue[g_host->batch_index].mod_name);
+                        g_host->batch_last_error = err_msg;
+                    }
+                    ++g_host->batch_index;
+                    g_host->start_next_batch_update();
+                } else {
+                    if (installed_ok) {
+                        g_host->push_state(installed_msg, "ok");
+                    } else {
+                        g_host->push_state(err_msg.empty() ? "GitHub mod update failed." : err_msg, "error");
+                    }
+                }
             }
             return 0;
         case WM_DESTROY:

@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace gtmf::updater {
 
@@ -56,6 +57,32 @@ bool is_mod_update_available(
     const std::string& version,
     const std::string& source_note,
     const std::string& latest_tag
+);
+
+struct ModUpdateCandidate {
+    std::string id;
+    std::string name;
+    std::string source_repo;
+    std::string installed_tag;
+    std::string version;
+    std::string source_note;
+};
+
+struct PendingModUpdate {
+    std::string mod_id;
+    std::string mod_name;
+    CatalogModEntry catalog_entry;
+};
+
+const CatalogModEntry* find_catalog_entry_for_mod(
+    const std::vector<CatalogModEntry>& catalog,
+    const std::string& mod_id,
+    const std::string& source_repo
+);
+
+std::vector<PendingModUpdate> collect_updatable_mods(
+    const std::vector<ModUpdateCandidate>& mods,
+    const std::vector<CatalogModEntry>& catalog
 );
 
 // Computes lowercase 64-char hex SHA-256 of a file using Windows BCrypt.

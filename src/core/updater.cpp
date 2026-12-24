@@ -267,6 +267,43 @@ bool is_mod_update_available(
     return is_newer_version(version, latest_tag);
 }
 
+const CatalogModEntry* find_catalog_entry_for_mod(
+    const std::vector<CatalogModEntry>& catalog,
+    const std::string& mod_id,
+    const std::string& source_repo
+) {
+    if (!source_repo.empty()) {
+        for (const auto& c : catalog) {
+            if (!c.repo.empty() && _stricmp(source_repo.c_str(), c.repo.c_str()) == 0) {
+                return &c;
+            }
+        }
+    }
+    if (!mod_id.empty()) {
+        for (const auto& c : catalog) {
+            if (!c.id.empty() && _stricmp(mod_id.c_str(), c.id.c_str()) == 0) {
+                return &c;
+            }
+        }
+    }
+    return nullptr;
+}
+
+std::vector<PendingModUpdate> collect_updatable_mods(
+    const std::vector<ModUpdateCandidate>& mods,
+    const std::vector<CatalogModEntry>& catalog
+) {
+    std::vector<PendingModUpdate> out;
+    for (const auto& m : mods) {
+        const CatalogModEntry* c = find_catalog_entry_for_mod(catalog, m.id, m.source_repo);
+        if (!c || c->latest_tag.empty() || c->asset_url.empty()) continue;
+        if (is_mod_update_available(m.installed_tag, m.version, m.source_note, c->latest_tag)) {
+            out.push_back(PendingModUpdate{m.id, m.name, *c});
+        }
+    }
+    return out;
+}
+
 std::string sha256_file(const fs::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return {};
@@ -513,6 +550,22 @@ std::vector<CatalogModEntry> fetch_mod_catalog(const std::string& manager_repo) 
             "addon",
             "propst-design",
             "6-tier realistic blood and heavy-ordnance trauma escalation (persistent corpse pools, HE blast gore & debris). 100% cosmetic and Co-op lockstep safe.",
+        },
+        {
+            "gtmf_tactical_qol",
+            "propst-design/gtmf-tactical-qol",
+            "GTMF Tactical QoL Overlay",
+            "plugin",
+            "propst-design",
+            "Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down Helper (Alt+R/G), Camera Bookmarks, Diegetic Commander View, Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles. Works in SP & Co-op.",
+        },
+        {
+            "battlefield_fx",
+            "propst-design/gtmf-battlefield-fx",
+            "Battlefield Smoke, Dust & Persistent Scars",
+            "addon",
+            "propst-design",
+            "Heavier lingering muzzle-blast dust, towering burning-wreck oil smoke plumes & sparks, persistent crater soot & blast scorch marks, and richer night muzzle/flare glow. 100% Co-op lockstep-safe.",
         },
     };
 

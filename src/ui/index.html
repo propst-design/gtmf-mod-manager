@@ -432,6 +432,7 @@
   <div class="toolbar">
     <div class="toolbar-group">
       <button class="btn primary" id="btnGetMods" title="Install or update mods directly from GitHub Releases">Get Mods</button>
+      <button class="btn info" id="btnUpdateAll" style="display:none" title="Update all mods with available GitHub releases">Update All</button>
       <button class="btn" id="btnAddArchive">+ Add Archive</button>
       <button class="btn" id="btnAddFolder">+ Add Folder</button>
       <button class="btn" id="btnRefresh">&#8635; Refresh</button>
@@ -475,7 +476,7 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
-      <button class="version-btn" id="btnVersionCheck" title="Click to check for updates">v1.4.2</button>
+      <button class="version-btn" id="btnVersionCheck" title="Click to check for updates">v1.5.0</button>
     </div>
   </footer>
 </div>
@@ -493,7 +494,10 @@
   <div class="modal catalog" id="catalogModal">
     <div class="catalog-head">
       <h3>Get Mods (GitHub)</h3>
-      <button class="btn sm" id="btnCatalogRefresh">&#8635; Refresh Releases</button>
+      <div class="toolbar-group">
+        <button class="btn info sm" id="btnCatalogUpdateAll" style="display:none">Update All</button>
+        <button class="btn sm" id="btnCatalogRefresh">&#8635; Refresh Releases</button>
+      </div>
     </div>
     <p class="catalog-intro">1-click install and update mods straight from GitHub Releases. Your <code>.ini</code> settings and load order are preserved across updates.</p>
 
@@ -598,7 +602,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.4.2",
+  app_version: "1.5.0",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
   game_dir: "",
   store_dir: "",
@@ -611,7 +615,7 @@ let state = {
   mods: [],
   unmanaged: [],
   presets: [],
-  catalog: { loading: false, installing: false, installing_repo: "", entries: [] },
+  catalog: { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] },
   update: { available: false, tag_name: "", html_url: "", applying: false },
 };
 
@@ -661,13 +665,38 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+function syncUpdateAllButton(btn, catState, updatableMods, busy) {
+  if (!btn) return;
+  if (catState.batch_updating) {
+    btn.style.display = "inline-flex";
+    btn.disabled = true;
+    btn.textContent = `Updating ${catState.batch_current}/${catState.batch_total}...`;
+    btn.title = "Sequential mod update in progress...";
+  } else if (updatableMods.length > 0) {
+    btn.style.display = "inline-flex";
+    btn.disabled = busy || catState.loading || !state.game_dir;
+    btn.textContent = `Update All (${updatableMods.length})`;
+    const noun = updatableMods.length === 1 ? "mod" : "mods";
+    const lines = updatableMods.map((m) => `• ${m.name} → ${m.update_tag}`).join("\n");
+    btn.title = busy
+      ? "Close Graviteam Tactics or wait for the current download to finish before updating."
+      : `Update ${updatableMods.length} ${noun} from GitHub:\n${lines}`;
+  } else {
+    btn.style.display = "none";
+  }
+}
+
 function render() {
   const locked = state.running_processes && state.running_processes.length > 0;
+  const catState = state.catalog || { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] };
+  const busy = locked || catState.installing || catState.batch_updating;
+  const updatableMods = (state.mods || []).filter((m) => m.update_available && m.update_repo);
 
   document.getElementById("gameTitle").textContent = (state.game_title || "GRAVITEAM TACTICS: MIUS-FRONT").toUpperCase();
   const pathBtn = document.getElementById("btnPickGame");
   pathBtn.textContent = state.game_dir || "Click to select game folder";
   pathBtn.title = (state.game_dir || "") + "\nClick to switch game folder";
+  pathBtn.disabled = busy;
 
   const pill = document.getElementById("gameStatusPill");
   const stxt = document.getElementById("gameStatusText");
@@ -682,14 +711,17 @@ function render() {
     fstop.style.display = "none";
   }
 
-  document.getElementById("btnLaunch").disabled = locked || !state.game_dir;
-  document.getElementById("btnVanilla").disabled = locked || !state.game_dir;
-  document.getElementById("btnAddArchive").disabled = !state.game_dir;
-  document.getElementById("btnAddFolder").disabled = !state.game_dir;
+  document.getElementById("btnLaunch").disabled = busy || !state.game_dir;
+  document.getElementById("btnVanilla").disabled = busy || !state.game_dir;
+  document.getElementById("btnAddArchive").disabled = busy || !state.game_dir;
+  document.getElementById("btnAddFolder").disabled = busy || !state.game_dir;
+  document.getElementById("btnRefresh").disabled = busy || catState.loading || !state.game_dir;
   document.getElementById("btnGetMods").disabled = !state.game_dir;
+  document.getElementById("btnAdoptAll").disabled = busy || !state.game_dir;
+  syncUpdateAllButton(document.getElementById("btnUpdateAll"), catState, updatableMods, busy);
 
   // Render Get Mods catalog list
-  renderCatalog(locked);
+  renderCatalog(locked, busy, updatableMods);
 
   // Presets dropdown
   const sel = document.getElementById("presetSelect");
@@ -700,15 +732,16 @@ function render() {
     opt.textContent = `${p.name} (${p.enabled_ids.length} mods)`;
     sel.appendChild(opt);
   }
-  sel.disabled = locked || state.presets.length === 0;
+  sel.disabled = busy || state.presets.length === 0;
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.2.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.5.0");
   document.getElementById("setGamePath").textContent = state.game_dir || "Not selected";
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
-  document.getElementById("btnSetChangeStore").disabled = locked || !state.game_dir;
-  document.getElementById("btnSetResetStore").disabled = locked || !state.game_dir || !state.store_is_custom;
+  document.getElementById("btnSetChangeGame").disabled = busy;
+  document.getElementById("btnSetChangeStore").disabled = busy || !state.game_dir;
+  document.getElementById("btnSetResetStore").disabled = busy || !state.game_dir || !state.store_is_custom;
   document.getElementById("btnSetOpenGame").disabled = !state.game_dir;
   document.getElementById("btnSetOpenStore").disabled = !state.store_dir;
 
@@ -717,7 +750,7 @@ function render() {
   const amBtn = document.getElementById("btnToggleAutoMerge");
   amBtn.textContent = amOn ? "Auto-Merge: ON" : "Auto-Merge: OFF";
   amBtn.className = amOn ? "btn primary sm" : "btn sm";
-  amBtn.disabled = locked || !state.game_dir;
+  amBtn.disabled = busy || !state.game_dir;
   const amStat = document.getElementById("setMergeStatus");
   amStat.textContent = amOn
     ? (mt.length > 0 ? `${mt.length} table(s) merged` : "Active (no overlaps)")
@@ -787,7 +820,6 @@ function render() {
   }
 
   let html = "";
-  const catState = state.catalog || { installing: false, installing_repo: "" };
   state.mods.forEach((m, idx) => {
     const outOfSync = m.enabled && m.health !== "ok";
     const cardCls = "mod-card" + (outOfSync ? " warning" : m.enabled ? " enabled" : "");
@@ -833,17 +865,17 @@ function render() {
     if (m.version) parts.push(m.version);
 
     const repairBtn = outOfSync
-      ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${locked ? "disabled" : ""}>Repair</button>`
+      ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>Repair</button>`
       : "";
 
     const isUpdatingThis = catState.installing && m.update_repo && catState.installing_repo.toLowerCase() === m.update_repo.toLowerCase();
     const updateBtn = m.update_available && m.update_repo
-      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${(locked || catState.installing) ? "disabled" : ""}>${isUpdatingThis ? "Updating..." : "Update"}</button>`
+      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${busy ? "disabled" : ""}>${isUpdatingThis ? "Updating..." : "Update"}</button>`
       : "";
 
     html += `
       <div class="${cardCls}">
-        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${locked ? "disabled" : ""}>
+        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
           ${m.enabled ? "ON" : "OFF"}
         </button>
         <div class="mod-info">
@@ -856,20 +888,21 @@ function render() {
         <div class="mod-actions">
           ${updateBtn}
           ${repairBtn}
-          <button class="btn icon" title="Move up (higher priority)" data-act="up" data-id="${escapeHtml(m.id)}" ${(locked || idx === 0) ? "disabled" : ""}>&#9650;</button>
-          <button class="btn icon" title="Move down (lower priority)" data-act="down" data-id="${escapeHtml(m.id)}" ${(locked || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
-          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${locked ? "disabled" : ""}>Remove</button>
+          <button class="btn icon" title="Move up (higher priority)" data-act="up" data-id="${escapeHtml(m.id)}" ${(busy || idx === 0) ? "disabled" : ""}>&#9650;</button>
+          <button class="btn icon" title="Move down (lower priority)" data-act="down" data-id="${escapeHtml(m.id)}" ${(busy || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
+          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>Remove</button>
         </div>
       </div>`;
   });
   list.innerHTML = html;
 }
 
-function renderCatalog(locked) {
+function renderCatalog(locked, busy, updatableMods) {
   const box = document.getElementById("catalogList");
-  const cat = state.catalog || { loading: false, installing: false, installing_repo: "", entries: [] };
-  document.getElementById("btnCatalogRefresh").disabled = cat.loading || cat.installing;
-  document.getElementById("btnInstallCustomRepo").disabled = locked || cat.installing || !state.game_dir;
+  const cat = state.catalog || { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] };
+  document.getElementById("btnCatalogRefresh").disabled = cat.loading || cat.installing || cat.batch_updating;
+  document.getElementById("btnInstallCustomRepo").disabled = busy || !state.game_dir;
+  syncUpdateAllButton(document.getElementById("btnCatalogUpdateAll"), cat, updatableMods, busy);
 
   if (cat.loading && (!cat.entries || cat.entries.length === 0)) {
     box.innerHTML = `<div class="empty-state" style="padding:28px"><p>Fetching latest releases from GitHub...</p></div>`;
@@ -884,7 +917,7 @@ function renderCatalog(locked) {
   for (const c of cat.entries) {
     const kindCls = c.kind === "dll" ? "dll" : c.kind === "plugin" ? "plugin" : c.kind === "hybrid" ? "hybrid" : "addon";
     const isBusyThis = cat.installing && cat.installing_repo.toLowerCase() === c.repo.toLowerCase();
-    const disabledAll = locked || cat.installing || !c.has_asset || !state.game_dir;
+    const disabledAll = busy || !c.has_asset || !state.game_dir;
 
     let tagBadge = c.latest_tag
       ? `<span class="badge rank">${escapeHtml(c.latest_tag)}</span>`
@@ -963,6 +996,8 @@ document.getElementById("btnForceStop").onclick = () => {
 document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
 document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });
 document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
+document.getElementById("btnUpdateAll").onclick = () => post({ cmd: "update_all_mods" });
+document.getElementById("btnCatalogUpdateAll").onclick = () => post({ cmd: "update_all_mods" });
 document.getElementById("btnGetMods").onclick = () => {
   document.getElementById("catalogBackdrop").classList.add("active");
   post({ cmd: "fetch_catalog", force: false });

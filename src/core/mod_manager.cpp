@@ -907,6 +907,8 @@ ModRecord ModManager::adopt_detected_mod(const DetectedMod& detected) {
         else if (rec.id == "gtmf_trench_dig") rec.source_repo = "propst-design/gtmf-trench-dig";
         else if (rec.id == "tiger2") rec.source_repo = "propst-design/gtmf-tiger2";
         else if (rec.id == "gore_mod") rec.source_repo = "propst-design/gtmf-gore-mod";
+        else if (rec.id == "gtmf_tactical_qol") rec.source_repo = "propst-design/gtmf-tactical-qol";
+        else if (rec.id == "battlefield_fx") rec.source_repo = "propst-design/gtmf-battlefield-fx";
         mods_.push_back(rec);
         save_state();
         return rec;
