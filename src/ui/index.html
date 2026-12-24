@@ -222,6 +222,8 @@
   .menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
   .menu-sep { height: 1px; margin: 4px 2px; background: var(--border); flex-shrink: 0; }
   .menu-note { padding: 7px 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  #updateMenu { width: 320px; }
+  #updateAutoNote { padding-top: 0; font-weight: 400; white-space: normal; }
   .preset-list { max-height: 240px; overflow-y: auto; }
   .preset-row { display: flex; align-items: center; }
   .preset-row .menu-item { flex: 1; }
@@ -663,7 +665,15 @@
     <div class="banner-text" id="updateText"></div>
     <div class="banner-actions">
       <button class="btn sm" id="btnReleaseNotes" data-i18n="btn_release_notes">Release Notes</button>
-      <button class="btn primary sm" id="btnApplyUpdate">Update &amp; Restart</button>
+      <div class="menu-wrap">
+        <button class="btn primary sm" id="btnUpdateMenu" data-menu="updateMenu" aria-haspopup="menu" aria-expanded="false"><span id="updateMenuLabel">Update</span> &#9662;</button>
+        <div class="menu right" id="updateMenu" role="menu">
+          <button class="menu-item" role="menuitem" id="btnDownloadUpdate" data-i18n="update_opt_download">Open download page (recommended)</button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" role="menuitem" id="btnApplyUpdate" data-i18n="update_opt_auto" aria-describedby="updateAutoNote">Update automatically &amp; restart</button>
+          <div class="menu-note" id="updateAutoNote" data-i18n="update_auto_note"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -691,7 +701,7 @@
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.9.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.9.1</button>
     </div>
   </footer>
 </div>
@@ -922,7 +932,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.9.0",
+  app_version: "1.9.1",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -1286,7 +1296,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.9.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.9.1");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1347,12 +1357,12 @@ function render() {
   document.getElementById("btnReportBug").disabled = !state.game_dir;
   syncCrashModalControls();
   const ubanner = document.getElementById("updateBanner");
-  const ubtn = document.getElementById("btnApplyUpdate");
+  const ubtn = document.getElementById("btnUpdateMenu");
   if (state.update && state.update.available) {
     document.getElementById("updateText").textContent =
       t("banner_update_avail", { tag: state.update.tag_name });
     ubtn.disabled = !!state.update.applying;
-    ubtn.textContent = state.update.applying ? t("btn_applying_update") : t("btn_apply_update");
+    document.getElementById("updateMenuLabel").textContent = state.update.applying ? t("btn_applying_update") : t("btn_apply_update");
     ubanner.classList.remove("hidden");
   } else {
     ubanner.classList.add("hidden");
@@ -1861,6 +1871,7 @@ document.getElementById("btnCrashSend").onclick = () => {
 };
 document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
 document.getElementById("btnApplyUpdate").onclick = () => post({ cmd: "apply_update" });
+document.getElementById("btnDownloadUpdate").onclick = () => post({ cmd: "open_release_notes" }); // the release page hosts the .exe
 document.getElementById("btnReleaseNotes").onclick = () => post({ cmd: "open_release_notes" });
 document.getElementById("btnVersionCheck").onclick = () => post({ cmd: "check_update" });
 
