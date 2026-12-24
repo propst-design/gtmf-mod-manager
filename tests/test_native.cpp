@@ -2,6 +2,7 @@
 #include "../src/core/azcf_merge.h"
 #include "../src/core/azp3.h"
 #include "../src/core/crash_reporter.h"
+#include "../src/core/i18n_detect.h"
 #include "../src/core/mod_manager.h"
 #include "../src/core/steam_detect.h"
 #include "../src/core/updater.h"
@@ -911,6 +912,29 @@ int main() {
         mz_zip_reader_end(&zr2);
 
         std::cout << "  [PASS] Privacy scrubber, post-session crash/desync detection, and diagnostic bundle builder\n";
+    }
+
+    // Test 12: Windows UI language detection & preference validation
+    {
+        CHECK(std::string(lang_from_win32_langid(0x0409)) == "en"); // en-US
+        CHECK(std::string(lang_from_win32_langid(0x0419)) == "ru"); // ru-RU
+        CHECK(std::string(lang_from_win32_langid(0x0422)) == "uk"); // uk-UA
+        CHECK(std::string(lang_from_win32_langid(0x0415)) == "pl"); // pl-PL
+        CHECK(std::string(lang_from_win32_langid(0x0407)) == "de"); // de-DE
+        CHECK(std::string(lang_from_win32_langid(0x0804)) == "zh"); // zh-CN
+        CHECK(std::string(lang_from_win32_langid(0x040C)) == "en"); // fr-FR fallback -> en
+
+        CHECK(is_valid_language_pref("auto"));
+        CHECK(is_valid_language_pref("en"));
+        CHECK(is_valid_language_pref("ru"));
+        CHECK(is_valid_language_pref("uk"));
+        CHECK(is_valid_language_pref("pl"));
+        CHECK(is_valid_language_pref("de"));
+        CHECK(is_valid_language_pref("zh"));
+        CHECK(!is_valid_language_pref("fr"));
+        CHECK(!is_valid_language_pref(""));
+
+        std::cout << "  [PASS] Windows UI language detection & preference validation\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";

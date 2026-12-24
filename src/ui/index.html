@@ -204,7 +204,7 @@
   .mod-card.warning { border-color: var(--warn-border); }
 
   .toggle-pill {
-    width: 60px; height: 34px; border-radius: 4px;
+    min-width: 60px; width: auto; height: 34px; padding: 0 10px; border-radius: 4px;
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 12px; font-weight: 800; letter-spacing: 0.8px;
     cursor: pointer; flex-shrink: 0;
@@ -469,6 +469,13 @@
     background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg);
   }
   .crash-result-box.hidden { display: none; }
+  select.lang-select {
+    background: var(--btn-bg); color: var(--muted);
+    border: 1px solid var(--btn-border); border-radius: 4px;
+    padding: 2px 6px; font-family: inherit; font-size: 11px; font-weight: 600;
+    cursor: pointer; outline: none;
+  }
+  select.lang-select:hover { color: var(--text); background: var(--btn-hover); }
 </style>
 </head>
 <body>
@@ -478,9 +485,9 @@
     <div class="brand">
       <h1 id="gameTitle">GRAVITEAM TACTICS: MIUS-FRONT</h1>
       <div class="brand-sub">
-        <span>Mod Manager</span>
+        <span data-i18n="brand_sub">Mod Manager</span>
         <span>•</span>
-        <button class="game-path-btn" id="btnPickGame" title="Click to change game folder">Detecting game folder...</button>
+        <button class="game-path-btn" id="btnPickGame" data-i18n-title="pick_game_tooltip" title="Click to change game folder">Detecting game folder...</button>
       </div>
     </div>
     <div class="header-right">
@@ -488,28 +495,28 @@
         <span class="status-dot"></span>
         <span id="gameStatusText">READY</span>
       </div>
-      <button class="btn danger sm" id="btnForceStop" style="display:none" title="Force-terminate hung starter_x64.exe / bridge process">Force Stop</button>
-      <button class="btn primary" id="btnLaunch" title="Launch via Steam (or starter_x64.exe)">&#9654; PLAY</button>
+      <button class="btn danger sm" id="btnForceStop" style="display:none" data-i18n="btn_force_stop" data-i18n-title="btn_force_stop_title" title="Force-terminate hung starter_x64.exe / bridge process">Force Stop</button>
+      <button class="btn primary" id="btnLaunch" data-i18n-title="btn_play_title" title="Launch via Steam (or starter_x64.exe)">&#9654; <span data-i18n="btn_play">PLAY</span></button>
     </div>
   </header>
 
   <!-- Toolbar -->
   <div class="toolbar">
     <div class="toolbar-group">
-      <button class="btn primary" id="btnGetMods" title="Install or update mods directly from GitHub Releases">Get Mods</button>
+      <button class="btn primary" id="btnGetMods" data-i18n="btn_get_mods" data-i18n-title="btn_get_mods_title" title="Install or update mods directly from GitHub Releases">Get Mods</button>
       <button class="btn info" id="btnUpdateAll" style="display:none" title="Update all mods with available GitHub releases">Update All</button>
-      <button class="btn" id="btnAddArchive">+ Add Archive</button>
-      <button class="btn" id="btnAddFolder">+ Add Folder</button>
-      <button class="btn" id="btnRefresh">&#8635; Refresh</button>
+      <button class="btn" id="btnAddArchive" data-i18n="btn_add_archive">+ Add Archive</button>
+      <button class="btn" id="btnAddFolder" data-i18n="btn_add_folder">+ Add Folder</button>
+      <button class="btn" id="btnRefresh">&#8635; <span data-i18n="btn_refresh">Refresh</span></button>
     </div>
     <div class="toolbar-group">
-      <select class="preset-select" id="presetSelect" title="Switch mod preset">
+      <select class="preset-select" id="presetSelect" data-i18n-title="preset_select_title" title="Switch mod preset">
         <option value="">Presets...</option>
       </select>
-      <button class="btn sm" id="btnSavePreset" title="Save current enabled mods as a preset">Save Preset</button>
-      <button class="btn sm" id="btnVanilla" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
-      <button class="btn sm" id="btnReportBug" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
-      <button class="btn sm" id="btnSettings" title="Configure game &amp; mod storage folders">Settings</button>
+      <button class="btn sm" id="btnSavePreset" data-i18n="btn_save_preset" data-i18n-title="btn_save_preset_title" title="Save current enabled mods as a preset">Save Preset</button>
+      <button class="btn sm" id="btnVanilla" data-i18n="btn_vanilla" data-i18n-title="btn_vanilla_title" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
+      <button class="btn sm" id="btnReportBug" data-i18n="btn_report_bug" data-i18n-title="btn_report_bug_title" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
+      <button class="btn sm" id="btnSettings" data-i18n="btn_settings" data-i18n-title="btn_settings_title" title="Configure game &amp; mod storage folders">Settings</button>
     </div>
   </div>
 
@@ -517,7 +524,7 @@
   <div class="banner update hidden" id="updateBanner">
     <div class="banner-text" id="updateText"></div>
     <div class="banner-actions">
-      <button class="btn sm" id="btnReleaseNotes">Release Notes</button>
+      <button class="btn sm" id="btnReleaseNotes" data-i18n="btn_release_notes">Release Notes</button>
       <button class="btn primary sm" id="btnApplyUpdate">Update &amp; Restart</button>
     </div>
   </div>
@@ -525,21 +532,21 @@
   <!-- Unmanaged Installed Mods Banner -->
   <div class="banner hidden" id="unmanagedBanner">
     <div class="banner-text" id="unmanagedText"></div>
-    <button class="btn warn sm" id="btnAdoptAll">Track Installed</button>
+    <button class="btn warn sm" id="btnAdoptAll" data-i18n="btn_track_installed">Track Installed</button>
   </div>
 
   <!-- Post-Session Crash / Co-op Desync Alert Banner -->
   <div class="banner hidden" id="incidentBanner">
     <div class="banner-text" id="incidentText"></div>
     <div class="banner-actions">
-      <button class="btn sm" id="btnDismissIncident">Dismiss</button>
-      <button class="btn warn sm" id="btnReviewIncident">Review &amp; Send Report</button>
+      <button class="btn sm" id="btnDismissIncident" data-i18n="btn_dismiss">Dismiss</button>
+      <button class="btn warn sm" id="btnReviewIncident" data-i18n="btn_review_send_report">Review &amp; Send Report</button>
     </div>
   </div>
 
   <!-- List Header -->
   <div class="list-header">
-    <span>MODS &nbsp;(TOP = HIGHEST ADDON PRIORITY &nbsp;•&nbsp; DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
+    <span data-i18n="list_header_title">MODS  (TOP = HIGHEST ADDON PRIORITY  •  DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
     <span class="list-header-right" id="countTop">0 enabled / 0 total</span>
   </div>
 
@@ -551,7 +558,8 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
-      <button class="version-btn" id="btnVersionCheck" title="Click to check for updates">v1.5.0</button>
+      <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.7.0</button>
     </div>
   </footer>
 </div>
@@ -559,8 +567,8 @@
 <!-- Drag-and-Drop Overlay -->
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-box">
-    <h2>Drop Mod to Import</h2>
-    <p>Supports .gt3ext, .gt2extension, .zip archives and unpacked mod folders</p>
+    <h2 data-i18n="drop_title">Drop Mod to Import</h2>
+    <p data-i18n="drop_desc">Supports .gt3ext, .gt2extension, .zip archives and unpacked mod folders</p>
   </div>
 </div>
 
@@ -568,23 +576,23 @@
 <div class="modal-backdrop" id="catalogBackdrop">
   <div class="modal catalog" id="catalogModal">
     <div class="catalog-head">
-      <h3>Get Mods (GitHub)</h3>
+      <h3 data-i18n="catalog_title">Get Mods (GitHub)</h3>
       <div class="toolbar-group">
         <button class="btn info sm" id="btnCatalogUpdateAll" style="display:none">Update All</button>
-        <button class="btn sm" id="btnCatalogRefresh">&#8635; Refresh Releases</button>
+        <button class="btn sm" id="btnCatalogRefresh">&#8635; <span data-i18n="catalog_refresh">Refresh Releases</span></button>
       </div>
     </div>
-    <p class="catalog-intro">1-click install and update mods straight from GitHub Releases. Your <code>.ini</code> settings and load order are preserved across updates.</p>
+    <p class="catalog-intro" data-i18n-html="catalog_intro">1-click install and update mods straight from GitHub Releases. Your <code>.ini</code> settings and load order are preserved across updates.</p>
 
     <div class="catalog-list" id="catalogList"></div>
 
     <div class="catalog-custom-row">
-      <input type="text" id="customRepoInput" placeholder="Install from any GitHub repo (e.g. owner/repo or https://github.com/owner/repo)">
-      <button class="btn sm" id="btnInstallCustomRepo">Install</button>
+      <input type="text" id="customRepoInput" data-i18n-placeholder="catalog_custom_placeholder" placeholder="Install from any GitHub repo (e.g. owner/repo or https://github.com/owner/repo)">
+      <button class="btn sm" id="btnInstallCustomRepo" data-i18n="catalog_install">Install</button>
     </div>
 
     <div class="modal-actions">
-      <button class="btn primary" id="btnCatalogClose">Done</button>
+      <button class="btn primary" id="btnCatalogClose" data-i18n="btn_done">Done</button>
     </div>
     <div class="modal-resize-handle" data-resize-target="catalogModal" title="Drag to resize (double-click to reset)"></div>
   </div>
@@ -593,44 +601,54 @@
 <!-- Settings Modal -->
 <div class="modal-backdrop" id="settingsBackdrop">
   <div class="modal wide" id="settingsModal">
-    <h3>Settings &amp; Storage</h3>
-    <p style="margin-bottom:10px">Configure where Graviteam Tactics is installed and where your staged mods &amp; vanilla backups are stored.</p>
+    <h3 data-i18n="settings_title">Settings &amp; Storage</h3>
+    <p style="margin-bottom:10px" data-i18n="settings_intro">Configure where Graviteam Tactics is installed and where your staged mods &amp; vanilla backups are stored.</p>
 
     <div class="modal-scroll">
       <div class="settings-section">
         <div class="settings-label">
-          <span>GAME INSTALLATION FOLDER</span>
+          <span data-i18n="settings_lang_label">LANGUAGE</span>
         </div>
-        <div class="settings-path" id="setGamePath">—</div>
+        <div class="settings-hint" data-i18n="settings_lang_hint">Auto matches your Windows display language. Changes apply immediately.</div>
         <div class="settings-btns">
-          <button class="btn sm" id="btnSetChangeGame">Change Folder...</button>
-          <button class="btn sm" id="btnSetOpenGame">Open in Explorer</button>
+          <select class="preset-select" id="settingsLangSelect" data-i18n-title="lang_select_title"></select>
         </div>
       </div>
 
       <div class="settings-section">
         <div class="settings-label">
-          <span>MOD STORAGE &amp; STAGING FOLDER</span>
+          <span data-i18n="settings_game_label">GAME INSTALLATION FOLDER</span>
+        </div>
+        <div class="settings-path" id="setGamePath">—</div>
+        <div class="settings-btns">
+          <button class="btn sm" id="btnSetChangeGame" data-i18n="btn_change_folder">Change Folder...</button>
+          <button class="btn sm" id="btnSetOpenGame" data-i18n="btn_open_explorer">Open in Explorer</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-label">
+          <span data-i18n="settings_store_label">MOD STORAGE &amp; STAGING FOLDER</span>
           <span id="setStoreSize" style="font-family:Consolas,monospace;color:var(--dim)"></span>
         </div>
         <div class="settings-path" id="setStorePath">—</div>
-        <div class="settings-hint">
+        <div class="settings-hint" data-i18n-html="settings_store_hint">
           Holds your staged mod copies, presets, and immutable vanilla <code>paths.cfgpack</code> backup.
           Moving this folder safely copies your library across drives (e.g. from C: to D: or E:).
         </div>
         <div class="settings-btns">
-          <button class="btn sm" id="btnSetChangeStore">Move / Change Folder...</button>
-          <button class="btn sm" id="btnSetOpenStore">Open in Explorer</button>
-          <button class="btn sm" id="btnSetResetStore">Reset Default</button>
+          <button class="btn sm" id="btnSetChangeStore" data-i18n="btn_move_store">Move / Change Folder...</button>
+          <button class="btn sm" id="btnSetOpenStore" data-i18n="btn_open_explorer">Open in Explorer</button>
+          <button class="btn sm" id="btnSetResetStore" data-i18n="btn_reset_default">Reset Default</button>
         </div>
       </div>
 
       <div class="settings-section">
         <div class="settings-label">
-          <span>ADDON TABLE AUTO-MERGER</span>
+          <span data-i18n="settings_merge_label">ADDON TABLE AUTO-MERGER</span>
           <span id="setMergeStatus" style="font-family:Consolas,monospace;color:var(--on-fg)"></span>
         </div>
-        <div class="settings-hint">
+        <div class="settings-hint" data-i18n-html="settings_merge_hint">
           Automatically 3-way merges overlapping config tables (<code>ui_params</code>, <code>qbattle</code>, <code>common_res_mod</code>, <code>ammo</code>, <code>div_units_*</code>, etc.) into a virtual compatibility patch (<code>_gtmf_merged</code>) so multiple vehicle &amp; unit mods work together.
         </div>
         <div class="settings-btns">
@@ -640,20 +658,20 @@
 
       <div class="settings-section">
         <div class="settings-label">
-          <span>UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
+          <span data-i18n="settings_plugin_label">UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
           <span id="setPluginStatus" style="font-family:Consolas,monospace;color:var(--dim)">Standby</span>
         </div>
-        <div class="settings-hint" style="margin-bottom:0">
+        <div class="settings-hint" style="margin-bottom:0" data-i18n-html="settings_plugin_hint">
           Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
         </div>
       </div>
 
       <div class="settings-section">
         <div class="settings-label">
-          <span>CRASH &amp; CO-OP BUG REPORTING (OPT-IN)</span>
+          <span data-i18n="settings_crash_label">CRASH &amp; CO-OP BUG REPORTING (OPT-IN)</span>
           <span id="setCrashOptInStatus" style="font-family:Consolas,monospace;color:var(--dim)">Ask First</span>
         </div>
-        <div class="settings-hint">
+        <div class="settings-hint" data-i18n="settings_crash_hint">
           Optional diagnostic reporting for game crashes and Co-op desyncs. Nothing is ever sent automatically or in the background; Windows usernames, computer names, IPs, Steam IDs, and running process lists are stripped before any file leaves your PC.
         </div>
         <div class="settings-btns">
@@ -664,7 +682,7 @@
     </div>
 
     <div class="modal-actions">
-      <button class="btn primary" id="btnSettingsClose">Done</button>
+      <button class="btn primary" id="btnSettingsClose" data-i18n="btn_done">Done</button>
     </div>
     <div class="modal-resize-handle" data-resize-target="settingsModal" title="Drag to resize (double-click to reset)"></div>
   </div>
@@ -673,16 +691,16 @@
 <!-- Crash & Co-op Bug Report Modal -->
 <div class="modal-backdrop" id="crashBackdrop">
   <div class="modal wide" id="crashModal">
-    <h3>Report Crash / Co-op Desync (Opt-In)</h3>
-    <p style="margin-bottom:10px">Nothing is ever sent in the background. Review the exact files below before sending or saving locally.</p>
+    <h3 data-i18n="crash_modal_title">Report Crash / Co-op Desync (Opt-In)</h3>
+    <p style="margin-bottom:10px" data-i18n="crash_modal_intro">Nothing is ever sent in the background. Review the exact files below before sending or saving locally.</p>
 
     <div class="modal-scroll">
       <div class="crash-privacy-box">
-        <h4>WHAT IS SENT &amp; PRIVACY PROTECTION</h4>
+        <h4 data-i18n="crash_privacy_heading">WHAT IS SENT &amp; PRIVACY PROTECTION</h4>
         <ul>
-          <li><b>Included:</b> Scrubbed game crash/engine logs, Co-op mod/bridge/desync logs, your enabled mod list &amp; versions, Windows version, and your optional note.</li>
-          <li><b>Never included:</b> Windows username, computer name, IP addresses, email addresses, Steam ID, save files, or running process lists (<code>sysinfo.log</code> is excluded).</li>
-          <li><b>Where it goes:</b> Sent directly to the mod author's private Discord channel solely to diagnose and fix bugs. You receive an anonymous Report ID to reference or request deletion.</li>
+          <li data-i18n-html="crash_privacy_included"><b>Included:</b> Scrubbed game crash/engine logs, Co-op mod/bridge/desync logs, your enabled mod list &amp; versions, Windows version, and your optional note.</li>
+          <li data-i18n-html="crash_privacy_never"><b>Never included:</b> Windows username, computer name, IP addresses, email addresses, Steam ID, save files, or running process lists (<code>sysinfo.log</code> is excluded).</li>
+          <li data-i18n-html="crash_privacy_where"><b>Where it goes:</b> Sent directly to the mod author's private Discord channel solely to diagnose and fix bugs. You receive an anonymous Report ID to reference or request deletion.</li>
         </ul>
       </div>
 
@@ -690,27 +708,27 @@
 
       <div class="crash-form-grid">
         <div class="crash-field">
-          <label for="crashKindSelect">ISSUE TYPE</label>
+          <label for="crashKindSelect" data-i18n="crash_issue_type_label">ISSUE TYPE</label>
           <select id="crashKindSelect">
-            <option value="crash">Game Crash</option>
-            <option value="hang">Game Freeze / Hang</option>
-            <option value="coop_desync">Co-op Desync</option>
-            <option value="bug">Other Bug / Issue</option>
+            <option value="crash" data-i18n="crash_type_crash">Game Crash</option>
+            <option value="hang" data-i18n="crash_type_hang">Game Freeze / Hang</option>
+            <option value="coop_desync" data-i18n="crash_type_desync">Co-op Desync</option>
+            <option value="bug" data-i18n="crash_type_bug">Other Bug / Issue</option>
           </select>
         </div>
         <div class="crash-field">
-          <label for="crashCoopRoleSelect">CO-OP ROLE</label>
+          <label for="crashCoopRoleSelect" data-i18n="crash_coop_role_label">CO-OP ROLE</label>
           <select id="crashCoopRoleSelect">
-            <option value="singleplayer">Single-Player / Not in Co-op</option>
-            <option value="host">Co-op Host</option>
-            <option value="client">Co-op Client</option>
+            <option value="singleplayer" data-i18n="crash_role_sp">Single-Player / Not in Co-op</option>
+            <option value="host" data-i18n="crash_role_host">Co-op Host</option>
+            <option value="client" data-i18n="crash_role_client">Co-op Client</option>
           </select>
         </div>
       </div>
 
       <div class="crash-field" style="margin-bottom:8px">
-        <label for="crashUserNote">WHAT HAPPENED? (OPTIONAL — DO NOT INCLUDE PERSONAL INFO)</label>
-        <textarea class="crash-textarea" id="crashUserNote" maxlength="1500" placeholder="e.g. Crashed when zooming in with binoculars on turn 1200 in Co-op..."></textarea>
+        <label for="crashUserNote" data-i18n="crash_note_label">WHAT HAPPENED? (OPTIONAL — DO NOT INCLUDE PERSONAL INFO)</label>
+        <textarea class="crash-textarea" id="crashUserNote" maxlength="1500" data-i18n-placeholder="crash_note_placeholder" placeholder="e.g. Crashed when zooming in with binoculars on turn 1200 in Co-op..."></textarea>
       </div>
 
       <label class="crash-check-row" id="crashMinidumpRow" style="display:none">
@@ -720,22 +738,22 @@
 
       <div class="settings-section" style="margin-bottom:10px;padding:10px 12px">
         <div class="settings-label" style="margin-bottom:2px">
-          <span>FILES INCLUDED IN THIS REPORT</span>
-          <span id="crashBundleSummary" style="font-family:Consolas,monospace;color:var(--dim)">Loading...</span>
+          <span data-i18n="crash_files_label">FILES INCLUDED IN THIS REPORT</span>
+          <span id="crashBundleSummary" style="font-family:Consolas,monospace;color:var(--dim)" data-i18n="crash_files_loading">Loading...</span>
         </div>
         <div class="crash-files-list" id="crashFilesList"></div>
       </div>
 
       <label class="crash-check-row" id="crashConsentRow">
         <input type="checkbox" id="crashConsentCheck">
-        <span>I understand what is included and opt in to send this privacy-scrubbed diagnostic bundle to the mod author for bug fixing.</span>
+        <span data-i18n="crash_consent_text">I understand what is included and opt in to send this privacy-scrubbed diagnostic bundle to the mod author for bug fixing.</span>
       </label>
     </div>
 
     <div class="modal-actions">
-      <button class="btn" id="btnCrashSaveZip" title="Save the privacy-scrubbed .zip bundle to your PC without uploading">Save .zip Locally</button>
+      <button class="btn" id="btnCrashSaveZip" data-i18n="btn_save_zip" data-i18n-title="btn_save_zip_title" title="Save the privacy-scrubbed .zip bundle to your PC without uploading">Save .zip Locally</button>
       <button class="btn primary" id="btnCrashSend">Send Report</button>
-      <button class="btn" id="btnCrashClose">Close</button>
+      <button class="btn" id="btnCrashClose" data-i18n="btn_close">Close</button>
     </div>
     <div class="modal-resize-handle" data-resize-target="crashModal" title="Drag to resize (double-click to reset)"></div>
   </div>
@@ -746,14 +764,15 @@
   <div class="modal">
     <h3 id="modalTitle"></h3>
     <p id="modalBody"></p>
-    <input type="text" id="modalInput" style="display:none" placeholder="e.g. Co-op Night">
+    <input type="text" id="modalInput" style="display:none" data-i18n-placeholder="modal_preset_placeholder" placeholder="e.g. Co-op Night">
     <div class="modal-actions">
-      <button class="btn" id="modalCancel">Cancel</button>
-      <button class="btn primary" id="modalConfirm">Confirm</button>
+      <button class="btn" id="modalCancel" data-i18n="modal_cancel">Cancel</button>
+      <button class="btn primary" id="modalConfirm" data-i18n="modal_confirm">Confirm</button>
     </div>
   </div>
 </div>
 
+<script id="i18n-bundle">/*__I18N_JS__*/</script>
 <script>
 const post = (msg) => {
   if (window.chrome && window.chrome.webview) {
@@ -762,7 +781,9 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.5.0",
+  app_version: "1.7.0",
+  language: "auto",
+  detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
   game_dir: "",
   store_dir: "",
@@ -826,28 +847,79 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+function resolveLang() {
+  const i18n = window.GTMF_I18N || { languages: [], strings: { en: {} } };
+  const pref = state.language || "auto";
+  const det = state.detected_language || "en";
+  const lang = pref === "auto" ? det : pref;
+  return i18n.strings[lang] ? lang : "en";
+}
+
+function t(key, params = {}) {
+  const i18n = window.GTMF_I18N || { strings: { en: {} } };
+  const lang = resolveLang();
+  const dict = i18n.strings[lang] || i18n.strings.en || {};
+  const fallback = (i18n.strings.en && i18n.strings.en[key]) || key;
+  let tpl = dict[key] !== undefined ? dict[key] : fallback;
+  return String(tpl).replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : `{${k}}`));
+}
+
+function populateLangSelect(sel, pref, det) {
+  if (!sel) return;
+  const i18n = window.GTMF_I18N || { languages: [] };
+  const detEntry = i18n.languages.find((l) => l.code === det);
+  const detLabel = detEntry ? detEntry.label : det.toUpperCase();
+  const cur = pref || "auto";
+  let html = `<option value="auto">${escapeHtml(t("lang_auto_option", { lang: detLabel }))}</option>`;
+  for (const l of i18n.languages) {
+    html += `<option value="${escapeHtml(l.code)}">${escapeHtml(l.label)}</option>`;
+  }
+  sel.innerHTML = html;
+  sel.value = cur;
+}
+
+function applyStaticI18n() {
+  const lang = resolveLang();
+  document.documentElement.lang = lang;
+  document.title = t("page_title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  populateLangSelect(document.getElementById("footerLangSelect"), state.language, state.detected_language || "en");
+  populateLangSelect(document.getElementById("settingsLangSelect"), state.language, state.detected_language || "en");
+}
+
 function syncUpdateAllButton(btn, catState, updatableMods, busy) {
   if (!btn) return;
   if (catState.batch_updating) {
     btn.style.display = "inline-flex";
     btn.disabled = true;
-    btn.textContent = `Updating ${catState.batch_current}/${catState.batch_total}...`;
-    btn.title = "Sequential mod update in progress...";
+    btn.textContent = t("btn_updating_batch", { cur: catState.batch_current, tot: catState.batch_total });
+    btn.title = t("update_all_progress_title");
   } else if (updatableMods.length > 0) {
     btn.style.display = "inline-flex";
     btn.disabled = busy || catState.loading || !state.game_dir;
-    btn.textContent = `Update All (${updatableMods.length})`;
-    const noun = updatableMods.length === 1 ? "mod" : "mods";
+    btn.textContent = t("btn_update_all", { n: updatableMods.length });
     const lines = updatableMods.map((m) => `• ${m.name} → ${m.update_tag}`).join("\n");
     btn.title = busy
-      ? "Close Graviteam Tactics or wait for the current download to finish before updating."
-      : `Update ${updatableMods.length} ${noun} from GitHub:\n${lines}`;
+      ? t("update_all_busy_title")
+      : t("update_all_ready_title", { n: updatableMods.length, list: lines });
   } else {
     btn.style.display = "none";
   }
 }
 
 function render() {
+  applyStaticI18n();
   const locked = state.running_processes && state.running_processes.length > 0;
   const catState = state.catalog || { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] };
   const busy = locked || catState.installing || catState.batch_updating;
@@ -855,8 +927,8 @@ function render() {
 
   document.getElementById("gameTitle").textContent = (state.game_title || "GRAVITEAM TACTICS: MIUS-FRONT").toUpperCase();
   const pathBtn = document.getElementById("btnPickGame");
-  pathBtn.textContent = state.game_dir || "Click to select game folder";
-  pathBtn.title = (state.game_dir || "") + "\nClick to switch game folder";
+  pathBtn.textContent = state.game_dir || t("select_game_folder");
+  pathBtn.title = state.game_dir ? t("pick_game_switch_tooltip", { dir: state.game_dir }) : t("pick_game_tooltip");
   pathBtn.disabled = busy;
 
   const pill = document.getElementById("gameStatusPill");
@@ -864,11 +936,11 @@ function render() {
   const fstop = document.getElementById("btnForceStop");
   if (locked) {
     pill.classList.add("locked");
-    stxt.textContent = "GAME RUNNING (" + state.running_processes[0] + ")";
+    stxt.textContent = t("status_running", { proc: state.running_processes[0] });
     fstop.style.display = "inline-flex";
   } else {
     pill.classList.remove("locked");
-    stxt.textContent = "READY";
+    stxt.textContent = t("status_ready");
     fstop.style.display = "none";
   }
 
@@ -886,18 +958,18 @@ function render() {
 
   // Presets dropdown
   const sel = document.getElementById("presetSelect");
-  sel.innerHTML = `<option value="">Presets (${state.presets.length})</option>`;
+  sel.innerHTML = `<option value="">${escapeHtml(t("presets_count", { n: state.presets.length }))}</option>`;
   for (const p of state.presets) {
     const opt = document.createElement("option");
     opt.value = p.name;
-    opt.textContent = `${p.name} (${p.enabled_ids.length} mods)`;
+    opt.textContent = t("preset_mods_count", { name: p.name, n: p.enabled_ids.length });
     sel.appendChild(opt);
   }
   sel.disabled = busy || state.presets.length === 0;
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.5.0");
-  document.getElementById("setGamePath").textContent = state.game_dir || "Not selected";
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.7.0");
+  document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
   document.getElementById("btnSetChangeGame").disabled = busy;
@@ -909,42 +981,43 @@ function render() {
   const amOn = state.auto_merge_enabled !== false;
   const mt = state.merged_tables || [];
   const amBtn = document.getElementById("btnToggleAutoMerge");
-  amBtn.textContent = amOn ? "Auto-Merge: ON" : "Auto-Merge: OFF";
+  amBtn.textContent = amOn ? t("auto_merge_on") : t("auto_merge_off");
   amBtn.className = amOn ? "btn primary sm" : "btn sm";
   amBtn.disabled = busy || !state.game_dir;
   const amStat = document.getElementById("setMergeStatus");
   amStat.textContent = amOn
-    ? (mt.length > 0 ? `${mt.length} table(s) merged` : "Active (no overlaps)")
-    : "Disabled";
+    ? (mt.length > 0 ? t("merge_status_tables", { n: mt.length }) : t("merge_status_none"))
+    : t("merge_status_disabled");
   amStat.style.color = amOn ? "var(--on-fg)" : "var(--dim)";
 
   const plStat = document.getElementById("setPluginStatus");
   const plCount = state.enabled_plugin_count || 0;
   if (state.plugin_loader_active) {
-    plStat.textContent = `Active (${plCount} plugin${plCount === 1 ? "" : "s"})`;
+    plStat.textContent = t("plugin_status_active", { n: plCount });
     plStat.style.color = "var(--on-fg)";
   } else {
-    plStat.textContent = "Standby (auto-deploys when needed)";
+    plStat.textContent = t("plugin_status_standby");
     plStat.style.color = "var(--dim)";
   }
 
   const cr = state.crash_reporting || { opt_in: false, alerts_enabled: true, endpoint_configured: false, uploading: false, incident: { detected: false } };
   const optBtn = document.getElementById("btnToggleCrashOptIn");
   const optStat = document.getElementById("setCrashOptInStatus");
-  optBtn.textContent = cr.opt_in ? "Opt-In Consent: ON" : "Opt-In Consent: OFF";
+  optBtn.textContent = cr.opt_in ? t("crash_optin_on") : t("crash_optin_off");
   optBtn.className = cr.opt_in ? "btn primary sm" : "btn sm";
-  optStat.textContent = cr.opt_in ? "Opted In" : "Ask First";
+  optStat.textContent = cr.opt_in ? t("crash_status_opted_in") : t("crash_status_ask");
   optStat.style.color = cr.opt_in ? "var(--on-fg)" : "var(--dim)";
 
   const alBtn = document.getElementById("btnToggleCrashAlerts");
-  alBtn.textContent = cr.alerts_enabled !== false ? "Post-Game Alerts: ON" : "Post-Game Alerts: OFF";
+  alBtn.textContent = cr.alerts_enabled !== false ? t("crash_alerts_on") : t("crash_alerts_off");
   alBtn.className = cr.alerts_enabled !== false ? "btn primary sm" : "btn sm";
 
   const ibanner = document.getElementById("incidentBanner");
   const inc = cr.incident || {};
   if (inc.detected) {
     ibanner.className = "banner " + (inc.kind === "coop_desync" ? "" : "crash");
-    const prefix = inc.title || "Issue Detected";
+    const incKey = inc.kind === "crash" ? "incident_crash" : inc.kind === "hang" ? "incident_hang" : inc.kind === "coop_desync" ? "incident_coop_desync" : "incident_default";
+    const prefix = t(incKey);
     const detail = inc.headline ? ` — ${inc.headline}` : "";
     document.getElementById("incidentText").textContent = `${prefix}${detail}`;
     ibanner.classList.remove("hidden");
@@ -957,9 +1030,9 @@ function render() {
   const ubtn = document.getElementById("btnApplyUpdate");
   if (state.update && state.update.available) {
     document.getElementById("updateText").textContent =
-      `Update available: ${state.update.tag_name} is ready (SHA-256 verified)`;
+      t("banner_update_avail", { tag: state.update.tag_name });
     ubtn.disabled = !!state.update.applying;
-    ubtn.textContent = state.update.applying ? "Updating..." : "Update & Restart";
+    ubtn.textContent = state.update.applying ? t("btn_applying_update") : t("btn_apply_update");
     ubanner.classList.remove("hidden");
   } else {
     ubanner.classList.add("hidden");
@@ -969,9 +1042,8 @@ function render() {
   const banner = document.getElementById("unmanagedBanner");
   if (state.unmanaged && state.unmanaged.length > 0) {
     const names = state.unmanaged.map((u) => u.name).join(", ");
-    const noun = state.unmanaged.length === 1 ? "mod" : "mods";
     document.getElementById("unmanagedText").textContent =
-      `Detected ${state.unmanaged.length} already-installed ${noun}: ${names}`;
+      t("banner_unmanaged", { n: state.unmanaged.length, names });
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -980,27 +1052,27 @@ function render() {
   // Counters
   const total = state.mods.length;
   const enabledCount = state.mods.filter((m) => m.enabled).length;
-  document.getElementById("countTop").textContent = `${enabledCount} enabled  /  ${total} total`;
-  document.getElementById("countFooter").textContent = `${enabledCount} ON • ${total - enabledCount} OFF`;
+  document.getElementById("countTop").textContent = t("count_top", { enabled: enabledCount, total });
+  document.getElementById("countFooter").textContent = t("count_footer", { on: enabledCount, off: total - enabledCount });
 
   // Mod list
   const list = document.getElementById("modList");
   if (!state.game_dir) {
     list.innerHTML = `
       <div class="empty-state">
-        <h2>Game Folder Not Found</h2>
-        <p>Click the folder path in the top bar to select your Graviteam Tactics installation (containing <code>starter_x64.exe</code>).</p>
+        <h2>${escapeHtml(t("empty_no_game_title"))}</h2>
+        <p>${t("empty_no_game_body")}</p>
       </div>`;
     return;
   }
 
   if (total === 0) {
     const hint = state.unmanaged.length > 0
-      ? "Click <b>Track Installed</b> above to manage your existing mods, or drag &amp; drop a <code>.gt3ext</code> / <code>.zip</code> / folder onto this window."
-      : "Drag &amp; drop a <code>.gt3ext</code>, <code>.gt2extension</code>, <code>.zip</code>, or mod folder onto this window — or use <b>+ Add Archive</b> / <b>+ Add Folder</b>.";
+      ? t("empty_no_mods_unmanaged")
+      : t("empty_no_mods_fresh");
     list.innerHTML = `
       <div class="empty-state">
-        <h2>No mods tracked yet</h2>
+        <h2>${escapeHtml(t("empty_no_mods_title"))}</h2>
         <p>${hint}</p>
       </div>`;
     return;
@@ -1011,59 +1083,63 @@ function render() {
     const outOfSync = m.enabled && m.health !== "ok";
     const cardCls = "mod-card" + (outOfSync ? " warning" : m.enabled ? " enabled" : "");
     const kindCls = m.kind === "dll" ? "dll" : m.kind === "plugin" ? "plugin" : m.kind === "hybrid" ? "hybrid" : "addon";
+    const kindLabel = t("kind_" + kindCls);
 
-    let badges = `<span class="badge ${kindCls}">${escapeHtml(m.kind.toUpperCase())}</span>`;
+    let badges = `<span class="badge ${kindCls}">${escapeHtml(kindLabel)}</span>`;
     if (m.load_rank > 0) {
-      badges += `<span class="badge rank">LOAD #${m.load_rank}</span>`;
+      badges += `<span class="badge rank">${escapeHtml(t("badge_load_rank", { n: m.load_rank }))}</span>`;
     }
     if (m.update_available && m.update_tag) {
-      badges += `<span class="badge update-avail" title="New GitHub release ${escapeHtml(m.update_tag)} available">UPDATE ${escapeHtml(m.update_tag)}</span>`;
+      badges += `<span class="badge update-avail" title="${escapeHtml(t("badge_update_avail_title", { tag: m.update_tag }))}">${escapeHtml(t("badge_update_avail", { tag: m.update_tag }))}</span>`;
     }
     if (outOfSync) {
-      const label = m.health === "missing_files" ? "MISSING FILES" : "NOT IN PATHS.CFGPACK";
-      badges += `<span class="badge warn" title="Files were changed outside Mod Manager. Click Repair to resync.">${label}</span>`;
+      const label = m.health === "missing_files" ? t("badge_missing_files") : t("badge_not_in_paths");
+      badges += `<span class="badge warn" title="${escapeHtml(t("badge_health_title"))}">${escapeHtml(label)}</span>`;
     }
     if (m.conflicts && m.conflicts.length > 0) {
       const allMerged = m.conflicts.every((c) => c.auto_merged);
       const winsAll = m.conflicts.every((c) => c.this_wins);
       if (allMerged) {
-        const tip = m.conflicts.map((c) =>
-          `Auto-merged with ${c.other_mod_name}: ${c.shared_entries.slice(0, 8).join(", ")}${c.shared_entries.length > 8 ? " ..." : ""} (${c.this_wins ? "this mod wins ties" : c.other_mod_name + " wins ties"})`
-        ).join("\n");
-        badges += `<span class="badge conflict-win" title="${escapeHtml(tip)}">AUTO-MERGED</span>`;
+        const tip = m.conflicts.map((c) => {
+          const entries = c.shared_entries.slice(0, 8).join(", ") + (c.shared_entries.length > 8 ? " ..." : "");
+          const winner = c.this_wins ? t("tip_this_wins") : t("tip_other_wins", { other: c.other_mod_name });
+          return t("tip_auto_merged_line", { other: c.other_mod_name, entries, winner });
+        }).join("\n");
+        badges += `<span class="badge conflict-win" title="${escapeHtml(tip)}">${escapeHtml(t("badge_auto_merged"))}</span>`;
       } else {
         const tip = m.conflicts.map((c) => {
-          const verb = c.this_wins ? "Overrides" : "Overridden by";
-          return `${verb} ${c.other_mod_name}: ${c.shared_entries.slice(0, 6).join(", ")}${c.shared_entries.length > 6 ? " ..." : ""}`;
+          const verb = c.this_wins ? t("tip_overrides_verb") : t("tip_overridden_verb");
+          const entries = c.shared_entries.slice(0, 6).join(", ") + (c.shared_entries.length > 6 ? " ..." : "");
+          return t("tip_conflict_line", { verb, other: c.other_mod_name, entries });
         }).join("\n");
         const cls = winsAll ? "conflict-win" : "conflict-lose";
-        const lbl = winsAll ? "OVERRIDES" : "OVERRIDDEN";
-        badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${lbl}</span>`;
+        const lbl = winsAll ? t("badge_overrides") : t("badge_overridden");
+        badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${escapeHtml(lbl)}</span>`;
       }
     }
 
     const parts = [];
     if (m.addon_folder) parts.push(`data/addons/${m.addon_folder}`);
     if (m.root_files && m.root_files.length > 0) {
-      const prev = m.root_files.slice(0, 3).join(", ") + (m.root_files.length > 3 ? ` (+${m.root_files.length - 3} more)` : "");
+      const prev = m.root_files.slice(0, 3).join(", ") + (m.root_files.length > 3 ? ` ${t("more_items", { n: m.root_files.length - 3 })}` : "");
       parts.push(prev);
     }
     if (m.authors) parts.push(m.authors);
     if (m.version) parts.push(m.version);
 
     const repairBtn = outOfSync
-      ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>Repair</button>`
+      ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>${escapeHtml(t("btn_repair"))}</button>`
       : "";
 
     const isUpdatingThis = catState.installing && m.update_repo && catState.installing_repo.toLowerCase() === m.update_repo.toLowerCase();
     const updateBtn = m.update_available && m.update_repo
-      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${busy ? "disabled" : ""}>${isUpdatingThis ? "Updating..." : "Update"}</button>`
+      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${busy ? "disabled" : ""}>${escapeHtml(isUpdatingThis ? t("btn_updating_single") : t("btn_update"))}</button>`
       : "";
 
     html += `
       <div class="${cardCls}">
         <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
-          ${m.enabled ? "ON" : "OFF"}
+          ${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}
         </button>
         <div class="mod-info">
           <div class="mod-title-row">
@@ -1075,9 +1151,9 @@ function render() {
         <div class="mod-actions">
           ${updateBtn}
           ${repairBtn}
-          <button class="btn icon" title="Move up (higher priority)" data-act="up" data-id="${escapeHtml(m.id)}" ${(busy || idx === 0) ? "disabled" : ""}>&#9650;</button>
-          <button class="btn icon" title="Move down (lower priority)" data-act="down" data-id="${escapeHtml(m.id)}" ${(busy || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
-          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>Remove</button>
+          <button class="btn icon" title="${escapeHtml(t("btn_move_up_title"))}" data-act="up" data-id="${escapeHtml(m.id)}" ${(busy || idx === 0) ? "disabled" : ""}>&#9650;</button>
+          <button class="btn icon" title="${escapeHtml(t("btn_move_down_title"))}" data-act="down" data-id="${escapeHtml(m.id)}" ${(busy || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
+          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>${escapeHtml(t("btn_remove"))}</button>
         </div>
       </div>`;
   });
@@ -1092,52 +1168,53 @@ function renderCatalog(locked, busy, updatableMods) {
   syncUpdateAllButton(document.getElementById("btnCatalogUpdateAll"), cat, updatableMods, busy);
 
   if (cat.loading && (!cat.entries || cat.entries.length === 0)) {
-    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>Fetching latest releases from GitHub...</p></div>`;
+    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>${escapeHtml(t("catalog_fetching"))}</p></div>`;
     return;
   }
   if (!cat.entries || cat.entries.length === 0) {
-    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>Click <b>Refresh Releases</b> to load available GitHub mods.</p></div>`;
+    box.innerHTML = `<div class="empty-state" style="padding:28px"><p>${t("catalog_empty")}</p></div>`;
     return;
   }
 
   let html = "";
   for (const c of cat.entries) {
     const kindCls = c.kind === "dll" ? "dll" : c.kind === "plugin" ? "plugin" : c.kind === "hybrid" ? "hybrid" : "addon";
+    const kindLabel = t("kind_" + kindCls);
     const isBusyThis = cat.installing && cat.installing_repo.toLowerCase() === c.repo.toLowerCase();
     const disabledAll = busy || !c.has_asset || !state.game_dir;
 
     let tagBadge = c.latest_tag
       ? `<span class="badge rank">${escapeHtml(c.latest_tag)}</span>`
-      : (c.error ? `<span class="badge warn" title="${escapeHtml(c.error)}">OFFLINE</span>` : "");
+      : (c.error ? `<span class="badge warn" title="${escapeHtml(c.error)}">${escapeHtml(t("catalog_offline"))}</span>` : "");
 
     let actionBtn = "";
     if (isBusyThis) {
-      actionBtn = `<button class="btn primary sm" disabled>Installing...</button>`;
+      actionBtn = `<button class="btn primary sm" disabled>${escapeHtml(t("catalog_installing"))}</button>`;
     } else if (c.installed && c.update_available) {
-      actionBtn = `<button class="btn warn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>Update &rarr; ${escapeHtml(c.latest_tag)}</button>`;
+      actionBtn = `<button class="btn warn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>${escapeHtml(t("catalog_update_to", { tag: c.latest_tag }))}</button>`;
     } else if (c.installed) {
-      actionBtn = `<span class="badge conflict-win">INSTALLED</span>
-        <button class="btn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""} title="Download latest release &amp; reinstall in place">Reinstall</button>`;
+      actionBtn = `<span class="badge conflict-win">${escapeHtml(t("catalog_installed"))}</span>
+        <button class="btn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""} title="${escapeHtml(t("catalog_reinstall_title"))}">${escapeHtml(t("catalog_reinstall"))}</button>`;
     } else {
-      actionBtn = `<button class="btn primary sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>Install</button>`;
+      actionBtn = `<button class="btn primary sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>${escapeHtml(t("catalog_install"))}</button>`;
     }
 
     const sizeTxt = c.asset_size > 0 ? `  •  ${formatBytes(c.asset_size)}` : "";
-    const instTxt = c.installed && c.installed_ver ? `  •  Installed: ${c.installed_ver}` : "";
+    const instTxt = c.installed && c.installed_ver ? `  •  ${t("catalog_installed_ver", { ver: c.installed_ver })}` : "";
 
     html += `
       <div class="catalog-card">
         <div class="catalog-card-info">
           <div class="mod-title-row">
             <span class="mod-name">${escapeHtml(c.name)}</span>
-            <span class="badge ${kindCls}">${escapeHtml(c.kind.toUpperCase())}</span>
+            <span class="badge ${kindCls}">${escapeHtml(kindLabel)}</span>
             ${tagBadge}
           </div>
           <div class="catalog-desc">${escapeHtml(c.description || "")}</div>
           <div class="catalog-sub">${escapeHtml(c.repo)}${escapeHtml(sizeTxt)}${escapeHtml(instTxt)}</div>
         </div>
         <div class="catalog-actions">
-          <button class="btn sm" data-gh-open="${escapeHtml(c.html_url)}" title="Open on GitHub">GitHub</button>
+          <button class="btn sm" data-gh-open="${escapeHtml(c.html_url)}" title="${escapeHtml(t("catalog_github_title"))}">${escapeHtml(t("catalog_github_btn"))}</button>
           ${actionBtn}
         </div>
       </div>`;
@@ -1158,9 +1235,9 @@ document.getElementById("modList").addEventListener("click", (e) => {
   else if (act === "down") post({ cmd: "move", id, delta: 1 });
   else if (act === "remove") {
     openModal({
-      title: "Remove Mod",
-      body: `Remove "${btn.dataset.name}" from the Mod Manager? If enabled, its files will be cleanly removed from the game folder first.`,
-      confirmText: "Remove",
+      title: t("modal_remove_title"),
+      body: t("modal_remove_body", { name: btn.dataset.name }),
+      confirmText: t("modal_remove_confirm"),
       danger: true,
       onConfirm: () => post({ cmd: "remove", id }),
     });
@@ -1173,13 +1250,19 @@ document.getElementById("btnLaunch").onclick = () => post({ cmd: "launch_game" }
 document.getElementById("btnForceStop").onclick = () => {
   const procs = (state.running_processes || []).join(", ") || "starter_x64.exe";
   openModal({
-    title: "Force Stop Game",
-    body: `Terminate running ${procs} immediately? Any unsaved in-game progress will be lost. Use this if the game is hung in the background.`,
-    confirmText: "Force Stop",
+    title: t("modal_force_stop_title"),
+    body: t("modal_force_stop_body", { procs }),
+    confirmText: t("btn_force_stop"),
     danger: true,
     onConfirm: () => post({ cmd: "force_stop_game" }),
   });
 };
+document.getElementById("footerLangSelect").addEventListener("change", (e) => {
+  post({ cmd: "set_language", lang: e.target.value });
+});
+document.getElementById("settingsLangSelect").addEventListener("change", (e) => {
+  post({ cmd: "set_language", lang: e.target.value });
+});
 document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
 document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });
 document.getElementById("btnRefresh").onclick = () => post({ cmd: "refresh" });
@@ -1272,16 +1355,16 @@ function syncCrashModalControls() {
   saveBtn.disabled = !state.game_dir || !!cr.uploading;
   if (!cr.endpoint_configured) {
     sendBtn.disabled = true;
-    sendBtn.textContent = "Send Unavailable";
-    sendBtn.title = "Crash report server is not configured yet — use Save .zip Locally.";
+    sendBtn.textContent = t("btn_send_unavailable");
+    sendBtn.title = t("send_title_unconfigured");
   } else if (cr.uploading) {
     sendBtn.disabled = true;
-    sendBtn.textContent = "Sending...";
-    sendBtn.title = "Uploading privacy-scrubbed diagnostic bundle...";
+    sendBtn.textContent = t("btn_sending");
+    sendBtn.title = t("send_title_uploading");
   } else {
     sendBtn.disabled = !state.game_dir || !hasConsent;
-    sendBtn.textContent = "Send Report";
-    sendBtn.title = hasConsent ? "Send privacy-scrubbed report" : "Check the opt-in consent box above to send";
+    sendBtn.textContent = t("btn_send_report");
+    sendBtn.title = hasConsent ? t("send_title_ready") : t("send_title_need_consent");
   }
 }
 
@@ -1313,25 +1396,25 @@ function renderCrashPreview(data) {
   const dumpLbl = document.getElementById("crashMinidumpLabel");
   if (data.minidump_available) {
     dumpRow.style.display = "flex";
-    dumpLbl.textContent = `Include binary ${data.minidump_name} (${formatBytes(data.minidump_size)}) — optional; binary dumps cannot be text-scrubbed`;
+    dumpLbl.textContent = t("crash_minidump_label", { name: data.minidump_name, size: formatBytes(data.minidump_size) });
   } else {
     dumpRow.style.display = "none";
   }
 
   const files = data.files || [];
-  let summary = `${files.length} file(s) • ${formatBytes(data.zip_bytes_size || 0)} zipped`;
-  if (data.minidump_omitted_for_size) summary += " (minidump omitted: >6 MB)";
+  let summary = t("crash_files_summary", { count: files.length, size: formatBytes(data.zip_bytes_size || 0) });
+  if (data.minidump_omitted_for_size) summary += t("crash_files_omitted");
   document.getElementById("crashBundleSummary").textContent = summary;
 
   const list = document.getElementById("crashFilesList");
   if (files.length === 0) {
-    list.innerHTML = `<div style="padding:8px;color:var(--muted);font-size:11.5px">No log files found yet. Only summary.json will be included.</div>`;
+    list.innerHTML = `<div style="padding:8px;color:var(--muted);font-size:11.5px">${escapeHtml(t("crash_files_empty"))}</div>`;
     return;
   }
   list.innerHTML = files.map((f) => {
     const badge = f.is_binary_dump
-      ? `<span class="badge warn">BINARY DUMP</span>`
-      : `<span class="badge conflict-win">SCRUBBED</span>`;
+      ? `<span class="badge warn">${escapeHtml(t("crash_badge_binary"))}</span>`
+      : `<span class="badge conflict-win">${escapeHtml(t("crash_badge_scrubbed"))}</span>`;
     return `
       <div class="crash-file-row" title="${escapeHtml(f.description || "")}">
         <span class="crash-file-name">${escapeHtml(f.archive_path)}</span>
@@ -1364,18 +1447,18 @@ document.getElementById("btnVersionCheck").onclick = () => post({ cmd: "check_up
 
 document.getElementById("btnVanilla").onclick = () => {
   openModal({
-    title: "Restore Vanilla",
-    body: "Disable all enabled mods and restore your clean vanilla data/paths.cfgpack? Your mods stay saved in the manager so you can re-enable them anytime.",
-    confirmText: "Restore Vanilla",
+    title: t("modal_vanilla_title"),
+    body: t("modal_vanilla_body"),
+    confirmText: t("modal_vanilla_title"),
     onConfirm: () => post({ cmd: "restore_vanilla" }),
   });
 };
 
 document.getElementById("btnSavePreset").onclick = () => {
   openModal({
-    title: "Save Mod Preset",
-    body: "Save your currently enabled mods and load order as a 1-click preset:",
-    confirmText: "Save Preset",
+    title: t("modal_preset_title"),
+    body: t("modal_preset_body"),
+    confirmText: t("btn_save_preset"),
     input: true,
     onConfirm: (name) => {
       if (name && name.trim()) post({ cmd: "save_preset", name: name.trim() });
@@ -1513,14 +1596,16 @@ if (window.chrome && window.chrome.webview) {
       const box = document.getElementById("crashResultBox");
       if (msg.data.ok) {
         box.className = "crash-result-box";
-        box.innerHTML = `<b>Report sent!</b> Your anonymous Report ID is <code>${escapeHtml(msg.data.report_id)}</code>. Save this ID if you ever want to reference this bug or request deletion.`;
+        box.innerHTML = t("crash_sent_html", { id: escapeHtml(msg.data.report_id) });
         document.getElementById("crashUserNote").value = "";
       } else {
         box.className = "crash-result-box error";
-        box.textContent = msg.data.error || "Could not send report. You can still use 'Save .zip Locally'.";
+        box.textContent = msg.data.error || t("crash_send_failed");
       }
     }
-    if (msg.status) {
+    if (msg.status_key) {
+      setStatus(t(msg.status_key, msg.status_params || {}), msg.status_kind || "info");
+    } else if (msg.status) {
       setStatus(msg.status, msg.status_kind || "info");
     }
   });

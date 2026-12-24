@@ -10,6 +10,7 @@
 #include <shobjidl.h>
 
 #include "../core/crash_reporter.h"
+#include "../core/i18n_detect.h"
 #include "../core/mod_manager.h"
 #include "../core/process_guard.h"
 #include "../core/steam_detect.h"
@@ -164,14 +165,26 @@ fs::path get_exe_dir() {
     return get_exe_path().parent_path();
 }
 
-std::string load_embedded_html() {
-    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_HTML_UI), RT_RCDATA);
-    if (!res) return "<html><body style='background:#131619;color:#fff'>Missing UI resource</body></html>";
+std::string load_embedded_text_resource(int res_id) {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(res_id), RT_RCDATA);
+    if (!res) return {};
     HGLOBAL hglob = LoadResource(nullptr, res);
     if (!hglob) return {};
     DWORD sz = SizeofResource(nullptr, res);
     const char* ptr = static_cast<const char*>(LockResource(hglob));
     return std::string(ptr, sz);
+}
+
+std::string load_embedded_html() {
+    std::string html = load_embedded_text_resource(IDR_HTML_UI);
+    if (html.empty()) return "<html><body style='background:#131619;color:#fff'>Missing UI resource</body></html>";
+    std::string i18n_js = load_embedded_text_resource(IDR_I18N_JS);
+    const std::string marker = "/*__I18N_JS__*/";
+    auto pos = html.find(marker);
+    if (pos != std::string::npos) {
+        html.replace(pos, marker.size(), i18n_js);
+    }
+    return html;
 }
 
 std::vector<uint8_t> load_embedded_plugin_loader() {
@@ -449,14 +462,32 @@ struct AppHost {
             }
             batch_updating = false;
             batch_queue.clear();
-            push_state(summary, kind);
+            if (batch_failed_names.empty()) {
+                push_state_i18n("status_batch_all_ok", {{"n", batch_succeeded}}, summary, kind);
+            } else if (batch_succeeded > 0) {
+                std::string joined;
+                for (size_t i = 0; i < batch_failed_names.size(); ++i) {
+                    if (i > 0) joined += ", ";
+                    joined += batch_failed_names[i];
+                }
+                push_state_i18n("status_batch_partial", {{"ok", batch_succeeded}, {"tot", batch_queue.size()}, {"failed", joined}}, summary, kind);
+            } else {
+                std::string joined;
+                for (size_t i = 0; i < batch_failed_names.size(); ++i) {
+                    if (i > 0) joined += ", ";
+                    joined += batch_failed_names[i];
+                }
+                push_state_i18n("status_batch_failed", {{"failed", joined}, {"err", batch_last_error.empty() ? "unknown error" : batch_last_error}}, summary, kind);
+            }
             return;
         }
 
         if (!gtmf::proc::get_running_game_processes().empty()) {
             batch_updating = false;
             batch_queue.clear();
-            push_state(
+            push_state_i18n(
+                "status_batch_stopped_running",
+                {{"n", batch_succeeded}},
                 "Stopped Update All: Graviteam Tactics is running (" + std::to_string(batch_succeeded) + " mod(s) updated before stopping).",
                 "error"
             );
@@ -500,7 +531,7 @@ struct AppHost {
 
         auto queue = gtmf::updater::collect_updatable_mods(candidates, catalog_snap);
         if (queue.empty()) {
-            push_state("All tracked mods are already up to date.", "ok");
+            push_state_i18n("status_all_up_to_date", {}, "All tracked mods are already up to date.", "ok");
             return;
         }
 
@@ -516,6 +547,7 @@ struct AppHost {
     bool crash_reporting_opt_in = false;
     bool crash_alerts_enabled = true;
     std::string custom_crash_endpoint;
+    std::string language_pref = "auto";
     bool game_was_running = false;
     gtmf::crash::SessionBaseline session_baseline;
     gtmf::crash::DetectedIncident pending_incident;
@@ -554,19 +586,19 @@ struct AppHost {
 
     void start_crash_upload(const json& req) {
         if (game_dir.empty()) {
-            push_state("Select your game folder before sending a report.", "warn");
+            push_state_i18n("status_select_game_first", {}, "Select your game folder before sending a report.", "warn");
             return;
         }
         std::string endpoint = effective_crash_endpoint();
         if (endpoint.empty()) {
-            push_state("Crash report server URL is not configured yet. Use 'Save .zip Locally' instead.", "warn");
+            push_state_i18n("status_crash_no_endpoint", {}, "Crash report server URL is not configured yet. Use 'Save .zip Locally' instead.", "warn");
             return;
         }
         if (crash_uploading.exchange(true)) return;
         gtmf::crash::ReportRequest r = make_crash_request(req);
         fs::path gd = game_dir;
         HWND target = hwnd;
-        push_state("Scrubbing logs & sending report...", "info");
+        push_state_i18n("status_crash_sending", {}, "Scrubbing logs & sending report...", "info");
         std::thread([this, target, gd, r, endpoint]() {
             auto built = gtmf::crash::build_crash_report(gd, r);
             auto res = gtmf::crash::upload_crash_report(endpoint, built);
@@ -649,6 +681,8 @@ struct AppHost {
                 crash_reporting_opt_in = cfg.value("crash_reporting_opt_in", false);
                 crash_alerts_enabled = cfg.value("crash_alerts_enabled", true);
                 custom_crash_endpoint = cfg.value("crash_report_endpoint", "");
+                std::string lang = cfg.value("language", "auto");
+                language_pref = gtmf::is_valid_language_pref(lang) ? lang : "auto";
                 if (cfg.contains("store_dirs") && cfg["store_dirs"].is_object()) {
                     for (auto it = cfg["store_dirs"].begin(); it != cfg["store_dirs"].end(); ++it) {
                         if (it.value().is_string()) {
@@ -696,6 +730,7 @@ struct AppHost {
                 {"store_dirs", sd},
                 {"crash_reporting_opt_in", crash_reporting_opt_in},
                 {"crash_alerts_enabled", crash_alerts_enabled},
+                {"language", language_pref},
             };
             if (!custom_crash_endpoint.empty()) {
                 cfg["crash_report_endpoint"] = custom_crash_endpoint;
@@ -782,6 +817,8 @@ struct AppHost {
 
         json data = {
             {"app_version", gtmf::kAppVersion},
+            {"language", language_pref},
+            {"detected_language", gtmf::lang_from_win32_langid(GetUserDefaultUILanguage())},
             {"game_title", game_title},
             {"game_dir", game_dir.u8string()},
             {"store_dir", manager ? manager->store_dir().u8string() : default_store_dir().u8string()},
@@ -926,21 +963,53 @@ struct AppHost {
         webview->PostWebMessageAsJson(wjson.c_str());
     }
 
+    void push_state_i18n(
+        const std::string& status_key,
+        const json& params = json::object(),
+        const std::string& fallback_en = "",
+        const std::string& kind = "info"
+    ) {
+        if (!webview) return;
+        json payload = {
+            {"type", "state"},
+            {"data", build_state_json()},
+            {"status_key", status_key},
+            {"status_params", params.is_object() ? params : json::object()},
+            {"status_kind", kind},
+        };
+        if (!fallback_en.empty()) payload["status"] = fallback_en;
+        std::wstring wjson = utf8_to_wide(payload.dump());
+        webview->PostWebMessageAsJson(wjson.c_str());
+    }
+
     void handle_message(const std::string& msg_json, ICoreWebView2WebMessageReceivedEventArgs* args) {
         try {
             json req = json::parse(msg_json);
             std::string cmd = req.value("cmd", "");
 
             if (cmd == "init") {
-                push_state(manager ? "Ready. Game installation verified." : "Select your Graviteam Tactics folder to get started.", "info");
+                if (manager) {
+                    push_state_i18n("status_ready_verified", {}, "Ready. Game installation verified.", "info");
+                } else {
+                    push_state_i18n("status_select_game_start", {}, "Select your Graviteam Tactics folder to get started.", "info");
+                }
                 start_update_check(false);
                 if (manager && !manager->mods().empty()) {
                     start_fetch_catalog(false);
                 }
                 return;
             }
+            if (cmd == "set_language") {
+                std::string lang = req.value("lang", "auto");
+                if (gtmf::is_valid_language_pref(lang)) {
+                    language_pref = lang;
+                    save_config();
+                    push_state_i18n("status_lang_updated", {}, "Language updated.", "ok");
+                }
+                return;
+            }
             if (cmd == "check_update") {
-                push_state("Checking GitHub for updates...", "info");
+                push_state_i18n("status_checking_app_update", {}, "Checking GitHub for updates...", "info");
                 start_update_check(true);
                 return;
             }
@@ -962,20 +1031,22 @@ struct AppHost {
             if (cmd == "set_crash_opt_in") {
                 crash_reporting_opt_in = req.value("enabled", false);
                 save_config();
-                push_state(
-                    crash_reporting_opt_in ? "Opt-in crash & Co-op reporting enabled." : "Crash reporting set to ask before sending.",
-                    "ok"
-                );
+                if (crash_reporting_opt_in) {
+                    push_state_i18n("status_crash_optin_on", {}, "Opt-in crash & Co-op reporting enabled.", "ok");
+                } else {
+                    push_state_i18n("status_crash_optin_off", {}, "Crash reporting set to ask before sending.", "ok");
+                }
                 return;
             }
             if (cmd == "set_crash_alerts") {
                 crash_alerts_enabled = req.value("enabled", true);
                 if (!crash_alerts_enabled) pending_incident = {};
                 save_config();
-                push_state(
-                    crash_alerts_enabled ? "Post-session crash & Co-op desync alerts enabled." : "Post-session crash & desync alerts muted.",
-                    "ok"
-                );
+                if (crash_alerts_enabled) {
+                    push_state_i18n("status_crash_alerts_on", {}, "Post-session crash & Co-op desync alerts enabled.", "ok");
+                } else {
+                    push_state_i18n("status_crash_alerts_off", {}, "Post-session crash & desync alerts muted.", "ok");
+                }
                 return;
             }
             if (cmd == "dismiss_incident") {
@@ -1018,7 +1089,7 @@ struct AppHost {
             }
             if (cmd == "save_crash_bundle") {
                 if (game_dir.empty()) {
-                    push_state("Select your game folder first.", "warn");
+                    push_state_i18n("status_select_game_first", {}, "Select your game folder first.", "warn");
                     return;
                 }
                 auto built = gtmf::crash::build_crash_report(game_dir, make_crash_request(req));
@@ -1027,21 +1098,21 @@ struct AppHost {
                 if (!dst.empty()) {
                     std::ofstream out(dst, std::ios::binary | std::ios::trunc);
                     if (!out) {
-                        push_state("Could not write diagnostic .zip to selected path.", "error");
+                        push_state_i18n("status_crash_write_err", {}, "Could not write diagnostic .zip to selected path.", "error");
                         return;
                     }
                     out.write(reinterpret_cast<const char*>(built.zip_bytes.data()),
                               static_cast<std::streamsize>(built.zip_bytes.size()));
                     out.close();
                     pending_incident = {};
-                    push_state("Saved privacy-scrubbed diagnostic bundle (" + built.report_id + ").", "ok");
+                    push_state_i18n("status_crash_saved", {{"id", built.report_id}}, "Saved privacy-scrubbed diagnostic bundle (" + built.report_id + ").", "ok");
                 }
                 return;
             }
             if (cmd == "send_crash_report") {
                 bool consent = req.value("consent_given", false);
                 if (!crash_reporting_opt_in && !consent) {
-                    push_state("Please check the opt-in consent box before sending a report.", "warn");
+                    push_state_i18n("status_crash_need_consent", {}, "Please check the opt-in consent box before sending a report.", "warn");
                     return;
                 }
                 if (consent && !crash_reporting_opt_in) {
@@ -1063,11 +1134,11 @@ struct AppHost {
                 bool force = req.value("force", false);
                 if (force) {
                     if (catalog_installing.load() || batch_updating) {
-                        push_state("Wait for the current mod download/update to finish.", "warn");
+                        push_state_i18n("status_wait_download", {}, "Wait for the current mod download/update to finish.", "warn");
                         return;
                     }
                     catalog_manual_refresh.store(true);
-                    push_state("Checking GitHub releases...", "info");
+                    push_state_i18n("status_checking_releases", {}, "Checking GitHub releases...", "info");
                 }
                 start_fetch_catalog(force);
                 return;
@@ -1082,11 +1153,11 @@ struct AppHost {
             }
             if (cmd == "refresh") {
                 if (catalog_installing.load() || batch_updating) {
-                    push_state("Wait for the current mod download/update to finish.", "warn");
+                    push_state_i18n("status_wait_download", {}, "Wait for the current mod download/update to finish.", "warn");
                     return;
                 }
                 catalog_manual_refresh.store(true);
-                push_state("Checking for mod updates...", "info");
+                push_state_i18n("status_checking_mod_updates", {}, "Checking for mod updates...", "info");
                 start_fetch_catalog(true);
                 return;
             }
@@ -1096,7 +1167,7 @@ struct AppHost {
                     cmd == "drop" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
                     cmd == "pick_store_dir" || cmd == "reset_store_dir" || cmd == "set_auto_merge" ||
                     cmd == "launch_game" || cmd == "pick_game_dir") {
-                    push_state("Wait for the current mod download/update to finish.", "warn");
+                    push_state_i18n("status_wait_download", {}, "Wait for the current mod download/update to finish.", "warn");
                     return;
                 }
             }
@@ -1104,34 +1175,42 @@ struct AppHost {
                 auto picked = pick_folder_dialog(hwnd, L"Select Graviteam Tactics Game Folder (containing starter_x64.exe)");
                 if (!picked.empty()) {
                     set_game_dir(picked);
-                    push_state("Switched game folder: " + game_dir.u8string(), "ok");
+                    push_state_i18n("status_switched_game", {{"dir", game_dir.u8string()}}, "Switched game folder: " + game_dir.u8string(), "ok");
                 }
                 return;
             }
             if (!manager) {
-                push_state("Please select your game folder first.", "warn");
+                push_state_i18n("status_select_game_first", {}, "Please select your game folder first.", "warn");
                 return;
             }
 
             if (cmd == "toggle") {
                 auto rec = manager->toggle_mod(req.at("id").get<std::string>());
-                push_state(rec.enabled ? ("Enabled '" + rec.name + "'.") : ("Disabled '" + rec.name + "' (cleanly removed from game folder)."), "ok");
+                if (rec.enabled) {
+                    push_state_i18n("status_mod_enabled", {{"name", rec.name}}, "Enabled '" + rec.name + "'.", "ok");
+                } else {
+                    push_state_i18n("status_mod_disabled", {{"name", rec.name}}, "Disabled '" + rec.name + "' (cleanly removed from game folder).", "ok");
+                }
             } else if (cmd == "repair") {
                 auto rec = manager->repair_mod(req.at("id").get<std::string>());
-                push_state("Repaired & synced '" + rec.name + "'.", "ok");
+                push_state_i18n("status_mod_repaired", {{"name", rec.name}}, "Repaired & synced '" + rec.name + "'.", "ok");
             } else if (cmd == "move") {
                 std::string id = req.at("id").get<std::string>();
                 int delta = req.at("delta").get<int>();
                 bool moved = manager->move_mod(id, delta);
-                push_state(moved ? ("Updated load order for '" + manager->get_mod(id).name + "'.") : "Already at edge of list.", "ok");
+                if (moved) {
+                    push_state_i18n("status_mod_moved", {{"name", manager->get_mod(id).name}}, "Updated load order for '" + manager->get_mod(id).name + "'.", "ok");
+                } else {
+                    push_state_i18n("status_mod_at_edge", {}, "Already at edge of list.", "ok");
+                }
             } else if (cmd == "remove") {
                 std::string id = req.at("id").get<std::string>();
                 std::string name = manager->get_mod(id).name;
                 manager->remove_mod(id);
-                push_state("Removed '" + name + "'.", "ok");
+                push_state_i18n("status_mod_removed", {{"name", name}}, "Removed '" + name + "'.", "ok");
             } else if (cmd == "adopt_all") {
                 auto adopted = manager->adopt_all_detected();
-                push_state("Now tracking " + std::to_string(adopted.size()) + " installed mod(s).", "ok");
+                push_state_i18n("status_adopted", {{"n", adopted.size()}}, "Now tracking " + std::to_string(adopted.size()) + " installed mod(s).", "ok");
             } else if (cmd == "add_archive") {
                 auto files = pick_archives_dialog(hwnd);
                 if (!files.empty()) {
@@ -1142,17 +1221,17 @@ struct AppHost {
                         last_name = rec.name;
                         ++imported;
                     }
-                    push_state(
-                        imported == 1 ? ("Imported '" + last_name + "' — click OFF to enable.")
-                                      : ("Imported " + std::to_string(imported) + " mods — click OFF to enable."),
-                        "ok"
-                    );
+                    if (imported == 1) {
+                        push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
+                    } else {
+                        push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
+                    }
                 }
             } else if (cmd == "add_folder") {
                 auto folder = pick_folder_dialog(hwnd, L"Select Mod Folder");
                 if (!folder.empty()) {
                     auto rec = manager->import_mod(folder, false);
-                    push_state("Imported '" + rec.name + "' — click OFF to enable.", "ok");
+                    push_state_i18n("status_imported_one", {{"name", rec.name}}, "Imported '" + rec.name + "' — click OFF to enable.", "ok");
                 }
             } else if (cmd == "drop") {
                 ICoreWebView2WebMessageReceivedEventArgs2* args2 = nullptr;
@@ -1182,26 +1261,26 @@ struct AppHost {
                         }
                         objs->Release();
                         if (imported > 0) {
-                            push_state(
-                                imported == 1 ? ("Imported '" + last_name + "' — click OFF to enable.")
-                                              : ("Imported " + std::to_string(imported) + " dropped mods."),
-                                "ok"
-                            );
+                            if (imported == 1) {
+                                push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
+                            } else {
+                                push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
+                            }
                         }
                     }
                     args2->Release();
                 }
             } else if (cmd == "restore_vanilla") {
                 int n = manager->disable_all_mods();
-                push_state("Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
+                push_state_i18n("status_vanilla_restored", {{"n", n}}, "Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
             } else if (cmd == "save_preset") {
                 std::string name = req.at("name").get<std::string>();
                 manager->save_preset(name);
-                push_state("Saved preset '" + name + "'.", "ok");
+                push_state_i18n("status_preset_saved", {{"name", name}}, "Saved preset '" + name + "'.", "ok");
             } else if (cmd == "apply_preset") {
                 std::string name = req.at("name").get<std::string>();
                 manager->apply_preset(name);
-                push_state("Applied preset '" + name + "'.", "ok");
+                push_state_i18n("status_preset_applied", {{"name", name}}, "Applied preset '" + name + "'.", "ok");
             } else if (cmd == "open_game_dir") {
                 ShellExecuteW(hwnd, L"open", game_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd == "open_store_dir") {
@@ -1214,35 +1293,34 @@ struct AppHost {
                     auto res = manager->migrate_store(picked);
                     custom_store_dirs[steam_app_id] = res.new_store_dir.u8string();
                     save_config();
-                    push_state(
-                        res.connected_existing
-                            ? ("Connected to existing mod library at " + res.new_store_dir.u8string())
-                            : ("Moved mod storage & backups to " + res.new_store_dir.u8string()),
-                        "ok"
-                    );
+                    if (res.connected_existing) {
+                        push_state_i18n("status_store_connected", {{"dir", res.new_store_dir.u8string()}}, "Connected to existing mod library at " + res.new_store_dir.u8string(), "ok");
+                    } else {
+                        push_state_i18n("status_store_moved", {{"dir", res.new_store_dir.u8string()}}, "Moved mod storage & backups to " + res.new_store_dir.u8string(), "ok");
+                    }
                 }
             } else if (cmd == "reset_store_dir") {
                 fs::path def = default_store_dir();
                 auto res = manager->migrate_store(def);
                 custom_store_dirs.erase(steam_app_id);
                 save_config();
-                push_state("Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
+                push_state_i18n("status_store_reset", {{"dir", res.new_store_dir.u8string()}}, "Reset mod storage to default: " + res.new_store_dir.u8string(), "ok");
             } else if (cmd == "set_auto_merge") {
                 bool on = req.at("enabled").get<bool>();
                 manager->set_auto_merge_enabled(on);
                 auto mt = manager->merged_tables();
-                push_state(
-                    on ? ("Auto-Merge enabled (" + std::to_string(mt.size()) + " shared table(s) merged).")
-                       : "Auto-Merge disabled (standard top-priority override active).",
-                    "ok"
-                );
+                if (on) {
+                    push_state_i18n("status_automerge_on", {{"n", mt.size()}}, "Auto-Merge enabled (" + std::to_string(mt.size()) + " shared table(s) merged).", "ok");
+                } else {
+                    push_state_i18n("status_automerge_off", {}, "Auto-Merge disabled (standard top-priority override active).", "ok");
+                }
             } else if (cmd == "force_stop_game") {
                 int killed = gtmf::proc::terminate_game_processes();
                 last_running = gtmf::proc::get_running_game_processes();
                 if (killed > 0) {
-                    push_state("Force-stopped " + std::to_string(killed) + " game process(es). Ready to manage mods.", "ok");
+                    push_state_i18n("status_force_stopped", {{"n", killed}}, "Force-stopped " + std::to_string(killed) + " game process(es). Ready to manage mods.", "ok");
                 } else {
-                    push_state("No running game processes found.", "info");
+                    push_state_i18n("status_no_running_procs", {}, "No running game processes found.", "info");
                 }
             } else if (cmd == "launch_game") {
                 // Prefer Steam URI so Steam Overlay & Cloud Saves work; fallback to starter_x64.exe
@@ -1252,7 +1330,7 @@ struct AppHost {
                     fs::path exe = game_dir / L"starter_x64.exe";
                     ShellExecuteW(hwnd, L"open", exe.c_str(), nullptr, game_dir.c_str(), SW_SHOWNORMAL);
                 }
-                push_state("Launching " + game_title + "...", "ok");
+                push_state_i18n("status_launching", {{"title", game_title}}, "Launching " + game_title + "...", "ok");
             }
         } catch (const gtmf::GameRunningError& ex) {
             push_state(ex.what(), "error");
@@ -1319,12 +1397,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     snap = g_host->update_info;
                 }
                 if (snap.update_available) {
-                    g_host->push_state("Update " + snap.tag_name + " is available!", "ok");
+                    g_host->push_state_i18n("status_app_update_avail", {{"tag", snap.tag_name}}, "Update " + snap.tag_name + " is available!", "ok");
                 } else if (g_host->update_manual_check) {
                     if (!snap.error.empty()) {
-                        g_host->push_state("Update check failed: " + snap.error, "warn");
+                        g_host->push_state_i18n("status_app_update_failed", {{"err", snap.error}}, "Update check failed: " + snap.error, "warn");
                     } else {
-                        g_host->push_state(std::string("You are on the latest version (v") + gtmf::kAppVersion + ").", "ok");
+                        g_host->push_state_i18n("status_app_latest", {{"ver", gtmf::kAppVersion}}, std::string("You are on the latest version (v") + gtmf::kAppVersion + ").", "ok");
                     }
                 }
             }
@@ -1381,14 +1459,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         }
                     }
                     if (updates > 0) {
-                        g_host->push_state(
+                        g_host->push_state_i18n(
+                            "status_catalog_updates",
+                            {{"n", updates}},
                             "Checked GitHub — " + std::to_string(updates) + (updates == 1 ? " mod update available." : " mod updates available."),
                             "ok"
                         );
                     } else if (errors > 0) {
-                        g_host->push_state("Mod list refreshed (some GitHub update checks failed).", "warn");
+                        g_host->push_state_i18n("status_catalog_partial_err", {}, "Mod list refreshed (some GitHub update checks failed).", "warn");
                     } else {
-                        g_host->push_state("Mod list refreshed — all tracked mods are up to date.", "ok");
+                        g_host->push_state_i18n("status_catalog_all_current", {}, "Mod list refreshed — all tracked mods are up to date.", "ok");
                     }
                 } else {
                     g_host->push_state();
@@ -1405,6 +1485,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 }
                 g_host->catalog_installing.store(false);
                 bool installed_ok = false;
+                bool installed_enabled = false;
+                std::string installed_name;
+                std::string installed_ver;
                 std::string err_msg;
                 std::string installed_msg;
                 if (!res.ok) {
@@ -1414,10 +1497,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         auto rec = g_host->manager->install_or_update_from_github(
                             res.temp_zip, res.preferred_id, res.repo, res.tag, res.name, res.author, true
                         );
-                        std::string ver_label = res.tag.empty() ? rec.version : res.tag;
+                        installed_ver = res.tag.empty() ? rec.version : res.tag;
+                        installed_name = rec.name;
+                        installed_enabled = rec.enabled;
                         installed_msg = rec.enabled
-                            ? ("Installed & enabled '" + rec.name + "' (" + ver_label + ").")
-                            : ("Updated '" + rec.name + "' (" + ver_label + ", kept disabled).");
+                            ? ("Installed & enabled '" + rec.name + "' (" + installed_ver + ").")
+                            : ("Updated '" + rec.name + "' (" + installed_ver + ", kept disabled).");
                         installed_ok = true;
                     } catch (const std::exception& ex) {
                         err_msg = ex.what();
@@ -1437,9 +1522,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     g_host->start_next_batch_update();
                 } else {
                     if (installed_ok) {
-                        g_host->push_state(installed_msg, "ok");
+                        if (installed_enabled) {
+                            g_host->push_state_i18n("status_mod_installed_enabled", {{"name", installed_name}, {"ver", installed_ver}}, installed_msg, "ok");
+                        } else {
+                            g_host->push_state_i18n("status_mod_updated_disabled", {{"name", installed_name}, {"ver", installed_ver}}, installed_msg, "ok");
+                        }
+                    } else if (!err_msg.empty()) {
+                        g_host->push_state(err_msg, "error");
                     } else {
-                        g_host->push_state(err_msg.empty() ? "GitHub mod update failed." : err_msg, "error");
+                        g_host->push_state_i18n("status_mod_update_failed", {}, "GitHub mod update failed.", "error");
                     }
                 }
             }
@@ -1469,7 +1560,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     g_host->webview->PostWebMessageAsJson(wjson.c_str());
                 }
                 if (res.ok) {
-                    g_host->push_state("Report sent (" + res.report_id + "). Thank you!", "ok");
+                    g_host->push_state_i18n("status_crash_sent", {{"id", res.report_id}}, "Report sent (" + res.report_id + "). Thank you!", "ok");
                 } else {
                     g_host->push_state(res.error.empty() ? "Crash report upload failed." : res.error, "error");
                 }
