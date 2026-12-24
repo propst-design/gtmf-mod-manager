@@ -141,7 +141,8 @@ public:
     ModRecord toggle_mod(const std::string& mod_id);
     ModRecord repair_mod(const std::string& mod_id);
     void remove_mod(const std::string& mod_id);
-    bool move_mod(const std::string& mod_id, int delta);
+    // Moves a mod directly above `before_id` ("" = end of list). Returns false if nothing changed.
+    bool move_mod_before(const std::string& mod_id, const std::string& before_id);
     int disable_all_mods(); // 1-click Restore Vanilla
 
     // Presets

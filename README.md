@@ -29,11 +29,12 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
 - **1-Click GitHub Mod Installer & Updater (`Get Mods`)**
   - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2`, `gtmf-gore-mod` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
   - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
+  - Shows live download progress, with **Cancel** at any time.
 - **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
   - Imports standard Graviteam `.gt3ext` / `.gt2extension` (`core/`-wrapped), `.zip`, or unpacked addon folders.
   - Reads `desc.addpack` metadata (mod name, author, version) automatically.
   - Generates GRAVITECH3 binary `data/paths.cfgpack` deterministically from an immutable vanilla backup and round-trip verifies the binary before atomic replacement.
-  - **Load Order (`▲` / `▼`)** — top-most enabled addon receives highest override priority.
+  - **Load Order** — drag addons by their grip, or use `▲` / `▼`; top-most enabled addon receives highest override priority.
   - **Automatic 3-Way Table Auto-Merger (`_gtmf_merged`)** — when 2+ enabled addons edit the same GRAVITECH3 binary config table (`ui_params`, `qbattle`, `common_res_mod`, `ammo`, `ostovs`, `div_units_*`, `parts`, `sfx`), automatically performs a 3-way merge against vanilla into a virtual top-priority compatibility patch so multiple custom tank & unit mods work together out of the box (with higher load order winning tie-breaks).
   - **`.flatdata` (`AZP3`) Conflict Inspector** — shows `AUTO-MERGED`, `OVERRIDES`, or `OVERRIDDEN` badges with hover tooltips listing exact shared tables.
 - **Universal Plugin Loader (`gtmf_plugins/` + `sdk/gtmf_plugin_api.h`)**

@@ -1465,18 +1465,39 @@ void ModManager::remove_mod(const std::string& mod_id) {
     save_state();
 }
 
-bool ModManager::move_mod(const std::string& mod_id, int delta) {
+bool ModManager::move_mod_before(const std::string& mod_id, const std::string& before_id) {
     require_game_closed();
-    int idx = -1;
-    for (size_t i = 0; i < mods_.size(); ++i) {
-        if (mods_[i].id == mod_id) { idx = static_cast<int>(i); break; }
-    }
-    if (idx < 0) throw ModManagerError("Mod not found: " + mod_id);
-    int target = idx + delta;
-    if (target < 0 || target >= static_cast<int>(mods_.size())) return false;
-    std::swap(mods_[idx], mods_[target]);
-    if (mods_[target].enabled && (mods_[target].kind == "addon" || mods_[target].kind == "hybrid")) {
-        rebuild_paths_cfgpack();
+    const ModRecord moving = get_mod(mod_id);
+    if (mod_id == before_id) return false;
+    if (!before_id.empty()) get_mod(before_id); // throws if unknown
+
+    auto enabled_addon_ids = [this]() {
+        std::vector<std::string> ids;
+        for (const auto& m : mods_) {
+            if (m.enabled && (m.kind == "addon" || m.kind == "hybrid")) ids.push_back(m.id);
+        }
+        return ids;
+    };
+
+    const std::vector<ModRecord> original = mods_;
+    const auto addons_before = enabled_addon_ids();
+    auto by_id = [](const std::string& id) { return [&id](const ModRecord& m) { return m.id == id; }; };
+    mods_.erase(std::find_if(mods_.begin(), mods_.end(), by_id(mod_id)));
+    auto pos = before_id.empty() ? mods_.end() : std::find_if(mods_.begin(), mods_.end(), by_id(before_id));
+    mods_.insert(pos, moving);
+
+    bool changed = false;
+    for (size_t i = 0; i < mods_.size(); ++i) changed = changed || mods_[i].id != original[i].id;
+    if (!changed) return false;
+
+    // Only the relative order of enabled addons reaches the game
+    if (enabled_addon_ids() != addons_before) {
+        try {
+            rebuild_paths_cfgpack();
+        } catch (...) {
+            mods_ = original;
+            throw;
+        }
     }
     save_state();
     return true;

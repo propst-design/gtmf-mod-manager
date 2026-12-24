@@ -165,6 +165,42 @@
   .notices .banner.collapsed { display: none; }
   .notice-more { flex-shrink: 0; }
 
+  /* Download progress (shown in the main window and inside Get Mods) */
+  .dl-bar {
+    display: none; align-items: center; gap: 12px; flex-shrink: 0;
+    padding: 6px 8px 6px 12px; min-height: 34px;
+    background: #162633; border: 1px solid #2f5a7a; border-radius: 5px;
+    color: #9ad0fa; font-size: 12px; font-weight: 600;
+  }
+  .dl-bar.active { display: flex; }
+  .app > .dl-bar { margin: 0 20px 6px; }
+  .modal .dl-bar { margin-top: 10px; }
+  .dl-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dl-track { flex: 1; min-width: 80px; height: 6px; border-radius: 3px; background: #0e1a24; overflow: hidden; }
+  .dl-fill { height: 100%; width: 0; border-radius: 3px; background: #5fb0ee; transition: width 0.12s linear; }
+  .dl-bar.unknown .dl-fill { width: 30%; animation: dl-slide 1.2s ease-in-out infinite alternate; }
+  @keyframes dl-slide { from { margin-left: 0; } to { margin-left: 70%; } }
+
+  /* Mod sections & drag-to-reorder */
+  .section-head { padding: 4px 2px 0; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+  .section-head span { font-weight: 500; }
+  .drag-grip {
+    width: 16px; margin: -11px -6px -11px -8px; align-self: stretch; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 15px; cursor: grab; touch-action: none;
+  }
+  .drag-grip:hover { color: var(--text); }
+  .drag-grip.off { visibility: hidden; }
+  .mod-card { position: relative; }
+  .mod-card.dragging { opacity: 0.45; }
+  body.reordering, body.reordering * { cursor: grabbing !important; }
+  .mod-card.drop-above::before, .mod-card.drop-below::after {
+    content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px;
+    background: var(--on-fg); pointer-events: none;
+  }
+  .mod-card.drop-above::before { top: -7px; }
+  .mod-card.drop-below::after { bottom: -7px; }
+
   /* Dropdown menus */
   .menu-wrap { position: relative; display: inline-flex; }
   .menu {
@@ -605,6 +641,12 @@
     </div>
   </div>
 
+  <div class="dl-bar">
+    <span class="dl-text"></span>
+    <div class="dl-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-fill"></div></div>
+    <button class="btn sm dl-cancel" data-i18n="modal_cancel">Cancel</button>
+  </div>
+
   <!-- Notices, most important first -->
   <div class="notices" id="notices">
   <!-- Post-Session Crash / Co-op Desync Alert Banner -->
@@ -636,7 +678,7 @@
 
   <!-- List Header -->
   <div class="list-header">
-    <span data-i18n="list_header_title">MODS  (TOP = HIGHEST ADDON PRIORITY  •  DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
+    <span data-i18n="list_header_title">MODS  (DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
     <span class="list-header-right" id="countTop">0 enabled / 0 total</span>
   </div>
 
@@ -649,7 +691,7 @@
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.8.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.9.0</button>
     </div>
   </footer>
 </div>
@@ -675,6 +717,12 @@
     <p class="catalog-intro" data-i18n-html="catalog_intro">1-click install and update mods straight from GitHub Releases. Your <code>.ini</code> settings and load order are preserved across updates.</p>
 
     <div class="catalog-list" id="catalogList"></div>
+
+    <div class="dl-bar">
+      <span class="dl-text"></span>
+      <div class="dl-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-fill"></div></div>
+      <button class="btn sm dl-cancel" data-i18n="modal_cancel">Cancel</button>
+    </div>
 
     <div class="catalog-custom-row">
       <input type="text" id="customRepoInput" data-i18n-placeholder="catalog_custom_placeholder" placeholder="Install from any GitHub repo (e.g. owner/repo or https://github.com/owner/repo)">
@@ -874,7 +922,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.8.0",
+  app_version: "1.9.0",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -1013,7 +1061,9 @@ function setStatus(msg, kind = "info") {
   const el = document.getElementById("statusMsg");
   el.textContent = msg || "Ready.";
   el.className = "footer-msg" + (kind === "ok" ? " ok" : kind === "warn" ? " warn" : kind === "error" ? " error" : "");
-  if (msg && (kind === "error" || kind === "warn" || document.querySelector(".modal-backdrop.active"))) showToast(msg, kind);
+  // The progress bar already covers routine download messages
+  const progressShown = kind === "info" && !!(state.catalog && state.catalog.installing);
+  if (msg && (kind === "error" || kind === "warn" || (document.querySelector(".modal-backdrop.active") && !progressShown))) showToast(msg, kind);
 }
 
 function escapeHtml(s) {
@@ -1093,16 +1143,15 @@ function syncUpdateAllButton(btn, catState, updatableMods, busy) {
 
 // The preset matching what is enabled right now. Order only matters for addons.
 function findActivePreset() {
-  const isAddon = (m) => m.kind === "addon" || m.kind === "hybrid";
   const byId = new Map((state.mods || []).map((m) => [m.id, m]));
   const on = (state.mods || []).filter((m) => m.enabled);
   const onKey = on.map((m) => m.id).sort().join("|");
-  const onOrder = on.filter(isAddon).map((m) => m.id).join("|");
+  const onOrder = on.filter(isAddonMod).map((m) => m.id).join("|");
   return state.presets.find((p) => {
     const have = p.enabled_ids.filter((id) => byId.has(id));
     if (have.length === 0 && p.enabled_ids.length > 0) return false;
     return [...have].sort().join("|") === onKey &&
-      have.filter((id) => isAddon(byId.get(id))).join("|") === onOrder;
+      have.filter((id) => isAddonMod(byId.get(id))).join("|") === onOrder;
   });
 }
 
@@ -1137,6 +1186,40 @@ function renderPresets(busy) {
       </div>`;
   }).join("");
 }
+
+let download = { got: 0, total: 0 };
+let downloadKey = "";
+function renderDownload() {
+  const cat = state.catalog || {};
+  const key = cat.installing ? `${cat.installing_repo}#${cat.batch_current || 0}` : "";
+  if (key !== downloadKey) {
+    downloadKey = key;
+    download = { got: 0, total: 0 };
+  }
+  const repo = (cat.installing_repo || "").toLowerCase();
+  const entry = (cat.entries || []).find((e) => e.repo.toLowerCase() === repo);
+  const name = entry ? entry.name : cat.installing_repo || "";
+  const { got, total } = download;
+  const pct = total > 0 ? Math.min(100, Math.floor((got / total) * 100)) : 0;
+  let text = !got ? t("dl_connecting", { name })
+    : total > 0 && got >= total ? t("dl_installing", { name })
+    : total > 0 ? t("dl_progress", { name, pct, got: formatBytes(got), total: formatBytes(total) })
+    : t("dl_progress_unknown", { name, got: formatBytes(got) });
+  if (cat.batch_updating) text = `${cat.batch_current}/${cat.batch_total}  •  ${text}`;
+  document.querySelectorAll(".dl-bar").forEach((bar) => {
+    bar.classList.toggle("active", !!cat.installing);
+    bar.classList.toggle("unknown", !total);
+    bar.querySelector(".dl-text").textContent = text;
+    bar.querySelector(".dl-fill").style.width = total > 0 ? pct + "%" : "";
+    const track = bar.querySelector(".dl-track");
+    track.setAttribute("aria-label", name);
+    if (total > 0) track.setAttribute("aria-valuenow", String(pct));
+    else track.removeAttribute("aria-valuenow");
+  });
+}
+document.querySelectorAll(".dl-cancel").forEach((b) => {
+  b.onclick = () => post({ cmd: "cancel_download" });
+});
 
 let noticesExpanded = false;
 function renderNotices() {
@@ -1203,7 +1286,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.8.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.9.0");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1288,6 +1371,7 @@ function render() {
   }
 
   renderNotices();
+  renderDownload();
 
   // Counters
   const total = state.mods.length;
@@ -1296,7 +1380,9 @@ function render() {
   document.getElementById("countFooter").textContent = t("count_footer", { on: enabledCount, off: total - enabledCount });
 
   // Mod list
+  endReorder();
   const list = document.getElementById("modList");
+  const focused = list.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   if (!state.game_dir) {
     list.innerHTML = `
       <div class="empty-state">
@@ -1318,8 +1404,15 @@ function render() {
     return;
   }
 
+  // Order only matters for mods that ship an addon folder, so the rest get their own section
+  const addons = state.mods.filter(isAddonMod);
+  const others = state.mods.filter((m) => !isAddonMod(m));
+  const sectionHead = (title, hint) => `<div class="section-head">${escapeHtml(title)} <span>— ${escapeHtml(hint)}</span></div>`;
   let html = "";
-  state.mods.forEach((m, idx) => {
+  [...addons, ...others].forEach((m) => {
+    const idx = addons.indexOf(m);
+    if (idx === 0) html += sectionHead(t("section_addons"), t("section_addons_hint"));
+    if (m === others[0]) html += sectionHead(t("section_plugins"), t("section_plugins_hint"));
     const outOfSync = m.enabled && m.health !== "ok";
     const cardCls = "mod-card" + (outOfSync ? " warning" : m.enabled ? " enabled" : "");
     const kindCls = m.kind === "dll" ? "dll" : m.kind === "plugin" ? "plugin" : m.kind === "hybrid" ? "hybrid" : "addon";
@@ -1376,8 +1469,15 @@ function render() {
       ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${busy ? "disabled" : ""}>${escapeHtml(isUpdatingThis ? t("btn_updating_single") : t("btn_update"))}</button>`
       : "";
 
+    const moveBtn = (act, title, glyph, off) =>
+      `<button class="btn icon" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" data-act="${act}" data-id="${escapeHtml(m.id)}" ${busy || off ? "disabled" : ""}>${glyph}</button>`;
+    const moveBtns = idx < 0 ? "" :
+      moveBtn("up", t("btn_move_up_title"), "&#9650;", idx === 0) +
+      moveBtn("down", t("btn_move_down_title"), "&#9660;", idx === addons.length - 1);
+
     html += `
-      <div class="${cardCls}">
+      <div class="${cardCls}" data-card="${escapeHtml(m.id)}" ${idx >= 0 ? "data-addon" : ""}>
+        <div class="drag-grip ${idx < 0 || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#8942;&#8942;</div>
         <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
           ${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}
         </button>
@@ -1391,14 +1491,91 @@ function render() {
         <div class="mod-actions">
           ${updateBtn}
           ${repairBtn}
-          <button class="btn icon" title="${escapeHtml(t("btn_move_up_title"))}" data-act="up" data-id="${escapeHtml(m.id)}" ${(busy || idx === 0) ? "disabled" : ""}>&#9650;</button>
-          <button class="btn icon" title="${escapeHtml(t("btn_move_down_title"))}" data-act="down" data-id="${escapeHtml(m.id)}" ${(busy || idx === total - 1) ? "disabled" : ""}>&#9660;</button>
+          ${moveBtns}
           <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>${escapeHtml(t("btn_remove"))}</button>
         </div>
       </div>`;
   });
   list.innerHTML = html;
+  if (focused && focused.act) {
+    // Keep keyboard focus on the same mod after the list is rebuilt
+    const mine = [...list.querySelectorAll("button[data-act]")].filter((b) => b.dataset.id === focused.id && !b.disabled);
+    const target = mine.find((b) => b.dataset.act === focused.act) || mine[0];
+    if (target) target.focus({ preventScroll: true });
+  }
 }
+
+const isAddonMod = (m) => m.kind === "addon" || m.kind === "hybrid";
+
+// Asks the host to place `id` at `index` among the other addons
+function moveAddonTo(id, index) {
+  const rest = state.mods.filter((m) => isAddonMod(m) && m.id !== id);
+  const before = rest[index];
+  post({ cmd: "move_before", id, before: before ? before.id : "" }); // "" = end of list
+}
+
+// Drag-to-reorder. Pointer events rather than HTML5 drag, which would trigger the file-import overlay.
+let reorder = null;
+function endReorder() {
+  if (!reorder) return;
+  cancelAnimationFrame(reorder.raf);
+  reorder.card.classList.remove("dragging");
+  document.querySelectorAll(".drop-above, .drop-below").forEach((el) => el.classList.remove("drop-above", "drop-below"));
+  document.body.classList.remove("reordering");
+  reorder = null;
+}
+function updateReorder() {
+  const list = document.getElementById("modList");
+  const cards = [...list.querySelectorAll("[data-addon]")];
+  const rest = cards.filter((el) => el !== reorder.card);
+  let index = rest.findIndex((el) => {
+    const r = el.getBoundingClientRect();
+    return reorder.y < r.top + r.height / 2;
+  });
+  if (index < 0) index = rest.length;
+  reorder.index = index;
+  cards.forEach((el) => el.classList.remove("drop-above", "drop-below"));
+  if (index === reorder.from) return;
+  if (index < rest.length) rest[index].classList.add("drop-above");
+  else rest[rest.length - 1].classList.add("drop-below");
+}
+function reorderTick() {
+  if (!reorder) return;
+  const list = document.getElementById("modList");
+  const r = list.getBoundingClientRect();
+  const edge = 44;
+  const step = reorder.y < r.top + edge ? -9 : reorder.y > r.bottom - edge ? 9 : 0;
+  if (step) {
+    list.scrollTop += step;
+    updateReorder();
+  }
+  reorder.raf = requestAnimationFrame(reorderTick);
+}
+document.getElementById("modList").addEventListener("pointerdown", (e) => {
+  const grip = e.target.closest(".drag-grip");
+  if (!grip || e.button !== 0) return;
+  e.preventDefault();
+  endReorder();
+  const card = grip.closest(".mod-card");
+  const from = [...document.querySelectorAll("#modList [data-addon]")].indexOf(card);
+  reorder = { card, id: card.dataset.card, from, index: from, y: e.clientY, pointerId: e.pointerId, raf: 0 };
+  card.classList.add("dragging");
+  document.body.classList.add("reordering");
+  grip.setPointerCapture(e.pointerId);
+  reorder.raf = requestAnimationFrame(reorderTick);
+});
+window.addEventListener("pointermove", (e) => {
+  if (!reorder || e.pointerId !== reorder.pointerId) return;
+  reorder.y = e.clientY;
+  updateReorder();
+});
+window.addEventListener("pointerup", (e) => {
+  if (!reorder || e.pointerId !== reorder.pointerId) return;
+  const { id, index, from } = reorder;
+  endReorder();
+  if (index !== from) moveAddonTo(id, index);
+});
+window.addEventListener("pointercancel", endReorder);
 
 function renderCatalog(locked, busy, updatableMods) {
   const box = document.getElementById("catalogList");
@@ -1471,8 +1648,10 @@ document.getElementById("modList").addEventListener("click", (e) => {
   if (act === "toggle") post({ cmd: "toggle", id });
   else if (act === "repair") post({ cmd: "repair", id });
   else if (act === "update") post({ cmd: "install_github_mod", repo: btn.dataset.repo, id });
-  else if (act === "up") post({ cmd: "move", id, delta: -1 });
-  else if (act === "down") post({ cmd: "move", id, delta: 1 });
+  else if (act === "up" || act === "down") {
+    const from = state.mods.filter(isAddonMod).findIndex((m) => m.id === id);
+    moveAddonTo(id, from + (act === "up" ? -1 : 1));
+  }
   else if (act === "remove") {
     openModal({
       title: t("modal_remove_title"),
@@ -1806,6 +1985,10 @@ window.addEventListener("resize", () => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (reorder) {
+    endReorder();
+    return;
+  }
   if (document.querySelector(".menu.open")) {
     closeMenus(true);
     return;
@@ -1856,6 +2039,9 @@ if (window.chrome && window.chrome.webview) {
     if (msg.type === "state") {
       state = msg.data;
       render();
+    } else if (msg.type === "download_progress" && msg.data) {
+      download = msg.data;
+      renderDownload();
     } else if (msg.type === "import_duplicates" && msg.data) {
       duplicateQueue.push(...msg.data);
       showNextDuplicate();

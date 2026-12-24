@@ -10,6 +10,7 @@
 #include "../third_party/miniz/miniz.h"
 
 #include <windows.h>
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -216,7 +217,7 @@ int main() {
 
         // Save preset, move beta up, check priorities swap, then apply preset to restore order!
         mm.save_preset("AlphaFirst");
-        CHECK(mm.move_mod(b.id, -1));
+        CHECK(mm.move_mod_before(b.id, a.id));
         rows = mm.get_registered_addon_paths();
         CHECK(rows[0].first == "data\\addons\\beta_ui" && rows[0].second == 6);
 
@@ -569,7 +570,7 @@ int main() {
         CHECK(conf.count(r1.id) == 1 && conf[r1.id][0].auto_merged == true);
 
         // Move jagdtiger ABOVE tiger2 -> tie-break flips to 115.0f while STILL keeping both tanks!
-        CHECK(mm.move_mod(r2.id, -1));
+        CHECK(mm.move_mod_before(r2.id, r1.id));
         CHECK(azp3::find_and_extract(merged_pack, "ui_params", "config", "loc_def", ui_raw));
         ui_doc = azcf::parse_azcf(ui_raw);
         for (const auto& r : ui_doc.blocks[1].rows) {
@@ -1076,6 +1077,74 @@ int main() {
         CHECK(reloaded.presets().empty());
 
         std::cout << "  [PASS] Replace-on-import, duplicate detection, and preset management\n";
+    }
+
+    // Test 14: Insert-at-position reordering (shifts neighbours instead of swapping)
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+        std::vector<std::string> running;
+        ModManager mm(gd, st, [&]() { return running; });
+        auto add = [&](const std::string& id) {
+            fs::path z = ws.root / (id + ".zip");
+            write_zip(z, {
+                {"desc.addpack", make_desc(id, "A", id, 100)},
+                {"shared/packed_data/tabs_" + id + ".flatdata", make_flatdata({{"techn_" + id, "config"}})},
+            });
+            mm.import_mod(z, true);
+        };
+        add("aa"); add("bb");
+        fs::path dll = ws.root / "hook.zip";
+        write_zip(dll, {{"hook.dll", {'H'}}});
+        mm.import_mod(dll, true);
+        add("cc"); add("dd");
+
+        auto order = [&]() {
+            std::string s;
+            for (const auto& m : mm.mods()) s += m.id + " ";
+            return s;
+        };
+        auto game_order = [&]() { // our addons as written to paths.cfgpack, highest priority first
+            std::vector<std::pair<uint32_t, std::string>> rows;
+            for (const auto& [path, prio] : mm.get_registered_addon_paths()) {
+                for (const char* id : {"aa", "bb", "cc", "dd"}) {
+                    std::string tail = std::string("\\") + id;
+                    if (path.size() > 3 && path.compare(path.size() - 3, 3, tail) == 0) rows.push_back({prio, id});
+                }
+            }
+            std::sort(rows.rbegin(), rows.rend());
+            std::string s;
+            for (const auto& r : rows) s += r.second + " ";
+            return s;
+        };
+        CHECK(order() == "aa bb hook cc dd ");
+        CHECK(game_order() == "aa bb cc dd ");
+        CHECK(mm.move_mod_before("dd", "aa"));
+        CHECK(order() == "dd aa bb hook cc ");
+        CHECK(game_order() == "dd aa bb cc ");
+        CHECK(mm.move_mod_before("dd", ""));
+        CHECK(game_order() == "aa bb cc dd ");
+        CHECK(mm.move_mod_before("cc", "bb")); // moves past the DLL and one addon
+        CHECK(game_order() == "aa cc bb dd ");
+        CHECK(!mm.move_mod_before("aa", "aa"));
+        CHECK(!mm.move_mod_before("dd", ""));
+
+        std::string saved = order();
+        running = {"starter_x64.exe"};
+        bool blocked = false;
+        try { mm.move_mod_before("dd", "aa"); } catch (const GameRunningError&) { blocked = true; }
+        CHECK(blocked && order() == saved);
+        running.clear();
+        bool unknown = false;
+        try { mm.move_mod_before("dd", "nope"); } catch (const ModManagerError&) { unknown = true; }
+        CHECK(unknown && order() == saved);
+        ModManager reloaded(gd, st, []() { return std::vector<std::string>{}; });
+        CHECK(reloaded.mods().front().id == "aa" && reloaded.mods().back().id == "dd");
+
+        std::cout << "  [PASS] Insert-at-position load-order moves\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";

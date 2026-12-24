@@ -88,7 +88,8 @@ bool http_get_impl(
     const std::string& url_utf8,
     const std::function<bool(const uint8_t*, size_t)>& sink,
     std::string& err_out,
-    DWORD timeout_ms = 12000
+    DWORD timeout_ms = 12000,
+    uint64_t* content_length = nullptr // set before the first sink call; 0 if the server did not say
 ) {
     std::wstring wurl = utf8_to_wide(url_utf8);
     URL_COMPONENTS uc = {};
@@ -161,6 +162,14 @@ bool http_get_impl(
         return false;
     }
 
+    if (content_length) {
+        DWORD len = 0;
+        DWORD len_sz = sizeof(len);
+        bool have = WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                        WINHTTP_HEADER_NAME_BY_INDEX, &len, &len_sz, WINHTTP_NO_HEADER_INDEX);
+        *content_length = have ? len : 0;
+    }
+
     std::vector<uint8_t> buf(32768);
     for (;;) {
         DWORD avail = 0;
@@ -193,19 +202,37 @@ bool http_get_string(const std::string& url, std::string& out, std::string& err_
     }, err_out, timeout_ms);
 }
 
-bool http_download_file(const std::string& url, const fs::path& dest, std::string& err_out, DWORD timeout_ms = 60000) {
+bool http_download_file(
+    const std::string& url,
+    const fs::path& dest,
+    std::string& err_out,
+    DWORD timeout_ms = 60000,
+    const ProgressFn& on_progress = nullptr
+) {
     std::ofstream f(dest, std::ios::binary | std::ios::trunc);
     if (!f) {
         err_out = "Cannot create temporary download file.";
         return false;
     }
-    size_t total = 0;
+    uint64_t total = 0;
+    uint64_t expected = 0;
+    bool cancelled = false;
     bool ok = http_get_impl(url, [&](const uint8_t* data, size_t n) {
         total += n;
         if (total > 512ull * 1024ull * 1024ull) return false; // sanity cap: 512 MB for large mod packs
         f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
-        return static_cast<bool>(f);
-    }, err_out, timeout_ms);
+        if (!f) return false;
+        if (on_progress && !on_progress(total, expected)) {
+            cancelled = true;
+            return false;
+        }
+        return true;
+    }, err_out, timeout_ms, &expected);
+    if (cancelled) err_out = "Download cancelled.";
+    if (ok && expected > 0 && total != expected) {
+        err_out = "Download was cut off before it finished. Please try again.";
+        ok = false;
+    }
     f.flush();
     f.close();
     if (!ok) {
@@ -643,8 +670,13 @@ CatalogModEntry fetch_repo_mod_release(const CatalogModEntry& base_entry) {
     return out;
 }
 
-bool download_mod_archive(const std::string& url, const fs::path& dest, std::string& err_out) {
-    return http_download_file(url, dest, err_out, 120000);
+bool download_mod_archive(
+    const std::string& url,
+    const fs::path& dest,
+    std::string& err_out,
+    const ProgressFn& on_progress
+) {
+    return http_download_file(url, dest, err_out, 120000, on_progress);
 }
 
 } // namespace gtmf::updater

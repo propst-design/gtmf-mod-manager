@@ -108,6 +108,14 @@ ApplyResult download_and_apply_update(
 // Curated GitHub mod catalog (fetches remote catalog.json with built-in fallback) + release lookup + download
 std::vector<CatalogModEntry> fetch_mod_catalog(const std::string& manager_repo);
 CatalogModEntry fetch_repo_mod_release(const CatalogModEntry& base_entry);
-bool download_mod_archive(const std::string& url, const std::filesystem::path& dest, std::string& err_out);
+
+// Called with (bytes received, total bytes or 0 if unknown); return false to abort the download.
+using ProgressFn = std::function<bool(uint64_t, uint64_t)>;
+bool download_mod_archive(
+    const std::string& url,
+    const std::filesystem::path& dest,
+    std::string& err_out,
+    const ProgressFn& on_progress = nullptr
+);
 
 } // namespace gtmf::updater

@@ -43,6 +43,7 @@ constexpr UINT kMsgUpdateDone         = WM_APP + 3;
 constexpr UINT kMsgCatalogLoaded      = WM_APP + 4;
 constexpr UINT kMsgCatalogInstallDone = WM_APP + 5;
 constexpr UINT kMsgCrashUploadDone    = WM_APP + 6;
+constexpr UINT kMsgDownloadProgress   = WM_APP + 7;
 
 // Minimal zero-dependency COM callback wrapper for WebView2 handlers
 template <typename Interface, typename Fn>
@@ -301,6 +302,7 @@ struct AppHost {
 
     // Async GitHub Mod Catalog & 1-click installer state
     struct PendingGitHubInstall {
+        uint64_t seq = 0;
         bool ok = false;
         std::string error;
         fs::path temp_zip;
@@ -318,7 +320,10 @@ struct AppHost {
     std::atomic<bool> catalog_manual_refresh{false};
     std::atomic<bool> catalog_installing{false};
     std::string catalog_installing_repo;
+    // Identifies the current download. Cancelling bumps it, so a late worker result is discarded.
     std::atomic<uint64_t> download_seq{0};
+    std::atomic<uint64_t> download_got{0};
+    std::atomic<uint64_t> download_total{0};
 
     // UI-thread-only sequential "Update All" queue
     bool batch_updating = false;
@@ -366,6 +371,7 @@ struct AppHost {
         push_state(status_msg, "info");
         std::thread([this, target, base, preferred_id, seq]() {
             PendingGitHubInstall res;
+            res.seq = seq;
             res.repo = base.repo;
             res.preferred_id = preferred_id;
             res.name = base.name;
@@ -384,7 +390,19 @@ struct AppHost {
                 if (aname.size() >= 7 && _stricmp(aname.c_str() + aname.size() - 7, ".gt3ext") == 0) ext = L".gt3ext";
                 res.temp_zip = fs::path(tmp_base) / (L"gtmf_gh_mod_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(seq) + ext);
                 std::string err;
-                if (gtmf::updater::download_mod_archive(rel.asset_url, res.temp_zip, err)) {
+                ULONGLONG last_post = 0;
+                auto on_progress = [&](uint64_t got, uint64_t total) {
+                    if (download_seq.load() != seq) return false;
+                    ULONGLONG now = GetTickCount64();
+                    if (now - last_post >= 100 || got == total) {
+                        last_post = now;
+                        download_got.store(got);
+                        download_total.store(total);
+                        if (target && IsWindow(target)) PostMessageW(target, kMsgDownloadProgress, static_cast<WPARAM>(seq), 0);
+                    }
+                    return true;
+                };
+                if (gtmf::updater::download_mod_archive(rel.asset_url, res.temp_zip, err, on_progress)) {
                     res.ok = true;
                 } else {
                     res.error = "Download failed: " + err;
@@ -393,10 +411,39 @@ struct AppHost {
 
             {
                 std::lock_guard<std::mutex> lk(catalog_mtx);
+                if (download_seq.load() != seq) { // cancelled while we were working
+                    std::error_code ec;
+                    if (!res.temp_zip.empty()) fs::remove(res.temp_zip, ec);
+                    return;
+                }
                 pending_gh_install = std::move(res);
             }
             if (target && IsWindow(target)) PostMessageW(target, kMsgCatalogInstallDone, 0, 0);
         }).detach();
+    }
+
+    void cancel_download() {
+        if (!catalog_installing.load()) return;
+        {
+            std::lock_guard<std::mutex> lk(catalog_mtx);
+            ++download_seq;
+            catalog_installing_repo.clear();
+        }
+        catalog_installing.store(false);
+        if (batch_updating) {
+            batch_updating = false;
+            batch_queue.clear();
+            push_state_i18n("status_batch_cancelled", {{"n", batch_succeeded}},
+                "Update All cancelled (" + std::to_string(batch_succeeded) + " mod(s) already updated).", "info");
+        } else {
+            push_state_i18n("status_download_cancelled", {}, "Download cancelled.", "info");
+        }
+    }
+
+    void push_download_progress() {
+        if (!webview || !catalog_installing.load()) return;
+        json msg = {{"type", "download_progress"}, {"data", {{"got", download_got.load()}, {"total", download_total.load()}}}};
+        webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
     }
 
     void start_github_install(const std::string& repo_input, const std::string& preferred_id_in = "") {
@@ -1215,6 +1262,10 @@ struct AppHost {
                 start_github_install(req.at("repo").get<std::string>(), req.value("id", ""));
                 return;
             }
+            if (cmd == "cancel_download") {
+                cancel_download();
+                return;
+            }
             if (cmd == "update_all_mods") {
                 start_update_all();
                 return;
@@ -1230,7 +1281,7 @@ struct AppHost {
                 return;
             }
             if (catalog_installing.load() || batch_updating) {
-                if (cmd == "toggle" || cmd == "repair" || cmd == "move" || cmd == "remove" ||
+                if (cmd == "toggle" || cmd == "repair" || cmd == "move_before" || cmd == "remove" ||
                     cmd == "adopt_all" || cmd == "add_archive" || cmd == "add_folder" ||
                     cmd == "drop" || cmd == "resolve_import" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
                     cmd == "pick_store_dir" || cmd == "reset_store_dir" || cmd == "set_auto_merge" ||
@@ -1262,14 +1313,12 @@ struct AppHost {
             } else if (cmd == "repair") {
                 auto rec = manager->repair_mod(req.at("id").get<std::string>());
                 push_state_i18n("status_mod_repaired", {{"name", rec.name}}, "Repaired & synced '" + rec.name + "'.", "ok");
-            } else if (cmd == "move") {
+            } else if (cmd == "move_before") {
                 std::string id = req.at("id").get<std::string>();
-                int delta = req.at("delta").get<int>();
-                bool moved = manager->move_mod(id, delta);
-                if (moved) {
+                if (manager->move_mod_before(id, req.value("before", ""))) {
                     push_state_i18n("status_mod_moved", {{"name", manager->get_mod(id).name}}, "Updated load order for '" + manager->get_mod(id).name + "'.", "ok");
                 } else {
-                    push_state_i18n("status_mod_at_edge", {}, "Already at edge of list.", "ok");
+                    push_state();
                 }
             } else if (cmd == "remove") {
                 std::string id = req.at("id").get<std::string>();
@@ -1534,12 +1583,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 }
             }
             return 0;
+        case kMsgDownloadProgress:
+            if (g_host && static_cast<uint64_t>(wparam) == g_host->download_seq.load()) g_host->push_download_progress();
+            return 0;
         case kMsgCatalogInstallDone:
             if (g_host) {
                 AppHost::PendingGitHubInstall res;
                 {
                     std::lock_guard<std::mutex> lk(g_host->catalog_mtx);
                     res = std::move(g_host->pending_gh_install);
+                    g_host->pending_gh_install = {};
+                    if (res.seq != g_host->download_seq.load()) { // cancelled after the download finished
+                        std::error_code rm_ec;
+                        if (!res.temp_zip.empty()) fs::remove(res.temp_zip, rm_ec);
+                        return 0;
+                    }
                     g_host->catalog_installing_repo.clear();
                 }
                 g_host->catalog_installing.store(false);
