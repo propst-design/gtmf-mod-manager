@@ -159,6 +159,76 @@
   .version-btn:hover { color: var(--text); text-decoration: underline; }
   .banner-text { color: var(--warn-fg); font-size: 12px; font-weight: 600; line-height: 1.4; }
 
+  /* Compact notices: only the most important row shows until expanded */
+  .notices .banner { margin: 0 20px 6px; padding: 5px 8px 5px 12px; min-height: 34px; }
+  .notices .banner-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notices .banner.collapsed { display: none; }
+  .notice-more { flex-shrink: 0; }
+
+  /* Dropdown menus */
+  .menu-wrap { position: relative; display: inline-flex; }
+  .menu {
+    position: absolute; top: calc(100% + 4px); left: 0; z-index: 40;
+    min-width: 210px; max-width: 340px; padding: 4px;
+    background: var(--surface); border: 1px solid var(--btn-border); border-radius: 5px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    display: none; flex-direction: column;
+  }
+  .menu.right { left: auto; right: 0; }
+  .menu.open { display: flex; }
+  .menu-item {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+    padding: 7px 10px; border: none; border-radius: 3px; background: transparent;
+    color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600;
+    text-align: left; cursor: pointer;
+  }
+  .menu-item:hover:not(:disabled) { background: var(--btn-hover); }
+  .menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
+  .menu-sep { height: 1px; margin: 4px 2px; background: var(--border); flex-shrink: 0; }
+  .menu-note { padding: 7px 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .preset-list { max-height: 240px; overflow-y: auto; }
+  .preset-row { display: flex; align-items: center; }
+  .preset-row .menu-item { flex: 1; }
+  .preset-check { width: 12px; flex-shrink: 0; color: var(--on-fg); }
+  .preset-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset-count { margin-left: auto; flex-shrink: 0; color: var(--muted); font-weight: 500; font-size: 11.5px; }
+  .preset-count.missing { color: var(--warn-fg); }
+  .preset-del {
+    flex-shrink: 0; padding: 5px 8px; border: none; border-radius: 3px; background: transparent;
+    color: var(--muted); font: inherit; cursor: pointer;
+  }
+  .preset-del:hover { background: var(--danger-bg); color: var(--danger-fg); }
+  #btnPresets { max-width: 210px; }
+  #presetLabel { overflow: hidden; text-overflow: ellipsis; }
+  .btn:focus-visible, .menu-item:focus-visible, .preset-del:focus-visible, .toggle-pill:focus-visible {
+    outline: 2px solid var(--on-fg); outline-offset: 1px;
+  }
+
+  /* Toasts sit above every dialog */
+  .toasts {
+    position: fixed; left: 20px; bottom: 48px; z-index: 80;
+    display: flex; flex-direction: column; gap: 8px;
+    width: min(400px, calc(100vw - 40px)); pointer-events: none;
+  }
+  .toast {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 13px;
+    background: #20262d; border: 1px solid var(--btn-border); border-radius: 5px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); pointer-events: auto;
+    font-size: 12.5px; line-height: 1.45; color: var(--text);
+  }
+  .toast.ok { background: var(--on-bg); border-color: var(--on-border); color: var(--on-fg); }
+  .toast.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
+  .toast.error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg); }
+  .toast-text {
+    flex: 1; min-width: 0; max-height: 140px; overflow-y: auto;
+    white-space: pre-line; overflow-wrap: anywhere; user-select: text;
+  }
+  .toast-close {
+    border: none; background: transparent; color: inherit; cursor: pointer;
+    font: inherit; padding: 0 5px; opacity: 0.75;
+  }
+  .toast-close:hover { opacity: 1; }
+
   /* List Header */
   .list-header {
     padding: 2px 22px 6px;
@@ -403,6 +473,7 @@
     font-family: inherit; font-size: 13px; outline: none;
   }
   .modal input:focus { border-color: var(--on-border); }
+  #modalBody { white-space: pre-line; overflow-wrap: anywhere; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 
   /* Crash & Co-op Bug Reporting */
@@ -505,18 +576,43 @@
     <div class="toolbar-group">
       <button class="btn primary" id="btnGetMods" data-i18n="btn_get_mods" data-i18n-title="btn_get_mods_title" title="Install or update mods directly from GitHub Releases">Get Mods</button>
       <button class="btn info" id="btnUpdateAll" style="display:none" title="Update all mods with available GitHub releases">Update All</button>
-      <button class="btn" id="btnAddArchive" data-i18n="btn_add_archive">+ Add Archive</button>
-      <button class="btn" id="btnAddFolder" data-i18n="btn_add_folder">+ Add Folder</button>
-      <button class="btn" id="btnRefresh">&#8635; <span data-i18n="btn_refresh">Refresh</span></button>
+      <div class="menu-wrap">
+        <button class="btn" id="btnAdd" data-menu="addMenu" aria-haspopup="menu" aria-expanded="false"><span data-i18n="btn_add">+ Add</span> &#9662;</button>
+        <div class="menu" id="addMenu" role="menu">
+          <button class="menu-item" role="menuitem" id="btnAddArchive" data-i18n="btn_add_archive">From archive (.gt3ext, .zip)...</button>
+          <button class="menu-item" role="menuitem" id="btnAddFolder" data-i18n="btn_add_folder">From folder...</button>
+        </div>
+      </div>
+      <button class="btn" id="btnRefresh" data-i18n-title="btn_refresh_title" title="Refresh mod list and check for updates">&#8635;</button>
     </div>
     <div class="toolbar-group">
-      <select class="preset-select" id="presetSelect" data-i18n-title="preset_select_title" title="Switch mod preset">
-        <option value="">Presets...</option>
-      </select>
-      <button class="btn sm" id="btnSavePreset" data-i18n="btn_save_preset" data-i18n-title="btn_save_preset_title" title="Save current enabled mods as a preset">Save Preset</button>
-      <button class="btn sm" id="btnVanilla" data-i18n="btn_vanilla" data-i18n-title="btn_vanilla_title" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
-      <button class="btn sm" id="btnReportBug" data-i18n="btn_report_bug" data-i18n-title="btn_report_bug_title" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
-      <button class="btn sm" id="btnSettings" data-i18n="btn_settings" data-i18n-title="btn_settings_title" title="Configure game &amp; mod storage folders">Settings</button>
+      <div class="menu-wrap">
+        <button class="btn" id="btnPresets" data-menu="presetMenu" aria-haspopup="menu" aria-expanded="false" data-i18n-title="preset_select_title" title="Switch mod preset"><span id="presetLabel">Presets</span> &#9662;</button>
+        <div class="menu right" id="presetMenu" role="menu">
+          <div class="preset-list" id="presetList"></div>
+          <div class="menu-sep"></div>
+          <button class="menu-item" role="menuitem" id="btnSavePreset" data-i18n="btn_save_preset" data-i18n-title="btn_save_preset_title" title="Save current enabled mods as a preset">Save current mods as preset...</button>
+        </div>
+      </div>
+      <button class="btn" id="btnSettings" data-i18n="btn_settings" data-i18n-title="btn_settings_title" title="Configure game &amp; mod storage folders">Settings</button>
+      <div class="menu-wrap">
+        <button class="btn" id="btnMore" data-menu="moreMenu" aria-haspopup="menu" aria-expanded="false" data-i18n-title="btn_more_title" title="More actions">&#8943;</button>
+        <div class="menu right" id="moreMenu" role="menu">
+          <button class="menu-item" role="menuitem" id="btnVanilla" data-i18n="btn_vanilla" data-i18n-title="btn_vanilla_title" title="Disable all mods and restore clean vanilla paths.cfgpack">Turn off all mods (vanilla)</button>
+          <button class="menu-item" role="menuitem" id="btnReportBug" data-i18n="btn_report_bug" data-i18n-title="btn_report_bug_title" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notices, most important first -->
+  <div class="notices" id="notices">
+  <!-- Post-Session Crash / Co-op Desync Alert Banner -->
+  <div class="banner hidden" id="incidentBanner">
+    <div class="banner-text" id="incidentText"></div>
+    <div class="banner-actions">
+      <button class="btn sm" id="btnDismissIncident" data-i18n="btn_dismiss">Dismiss</button>
+      <button class="btn warn sm" id="btnReviewIncident" data-i18n="btn_review_send_report">Review &amp; Send Report</button>
     </div>
   </div>
 
@@ -532,16 +628,10 @@
   <!-- Unmanaged Installed Mods Banner -->
   <div class="banner hidden" id="unmanagedBanner">
     <div class="banner-text" id="unmanagedText"></div>
-    <button class="btn warn sm" id="btnAdoptAll" data-i18n="btn_track_installed">Track Installed</button>
-  </div>
-
-  <!-- Post-Session Crash / Co-op Desync Alert Banner -->
-  <div class="banner hidden" id="incidentBanner">
-    <div class="banner-text" id="incidentText"></div>
     <div class="banner-actions">
-      <button class="btn sm" id="btnDismissIncident" data-i18n="btn_dismiss">Dismiss</button>
-      <button class="btn warn sm" id="btnReviewIncident" data-i18n="btn_review_send_report">Review &amp; Send Report</button>
+      <button class="btn warn sm" id="btnAdoptAll" data-i18n="btn_track_installed">Track Installed</button>
     </div>
+  </div>
   </div>
 
   <!-- List Header -->
@@ -559,7 +649,7 @@
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.7.1</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.8.0</button>
     </div>
   </footer>
 </div>
@@ -766,11 +856,14 @@
     <p id="modalBody"></p>
     <input type="text" id="modalInput" style="display:none" data-i18n-placeholder="modal_preset_placeholder" placeholder="e.g. Co-op Night">
     <div class="modal-actions">
+      <button class="btn" id="modalAlt" style="display:none"></button>
       <button class="btn" id="modalCancel" data-i18n="modal_cancel">Cancel</button>
       <button class="btn primary" id="modalConfirm" data-i18n="modal_confirm">Confirm</button>
     </div>
   </div>
 </div>
+
+<div class="toasts" id="toasts"></div>
 
 <script id="i18n-bundle">/*__I18N_JS__*/</script>
 <script>
@@ -781,7 +874,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.7.1",
+  app_version: "1.8.0",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -809,7 +902,9 @@ function formatBytes(b) {
 }
 
 let modalHandler = null;
-function openModal({ title, body, confirmText = "Confirm", danger = false, input = false, defaultValue = "", onConfirm }) {
+let modalAltHandler = null;
+let modalCancelHandler = null;
+function openModal({ title, body, confirmText = t("modal_confirm"), altText = "", danger = false, input = false, defaultValue = "", onConfirm, onAlt = null, onCancel = null }) {
   document.getElementById("modalTitle").textContent = title;
   document.getElementById("modalBody").textContent = body;
   const inp = document.getElementById("modalInput");
@@ -818,29 +913,107 @@ function openModal({ title, body, confirmText = "Confirm", danger = false, input
   const cbtn = document.getElementById("modalConfirm");
   cbtn.textContent = confirmText;
   cbtn.className = danger ? "btn danger" : "btn primary";
+  const alt = document.getElementById("modalAlt");
+  alt.textContent = altText;
+  alt.style.display = altText ? "" : "none";
   modalHandler = () => onConfirm(inp.value);
+  modalAltHandler = onAlt;
+  modalCancelHandler = onCancel;
   document.getElementById("modalBackdrop").classList.add("active");
-  if (input) setTimeout(() => inp.focus(), 20);
+  setTimeout(() => (input ? inp : cbtn).focus(), 20);
 }
-function closeModal() {
+function finishModal(fn) {
   document.getElementById("modalBackdrop").classList.remove("active");
-  modalHandler = null;
-}
-document.getElementById("modalCancel").onclick = closeModal;
-document.getElementById("modalConfirm").onclick = () => {
-  const fn = modalHandler;
-  closeModal();
+  modalHandler = modalAltHandler = modalCancelHandler = null;
   if (fn) fn();
-};
+  showNextDuplicate();
+}
+function closeModal() { finishModal(modalCancelHandler); }
+document.getElementById("modalCancel").onclick = closeModal;
+document.getElementById("modalConfirm").onclick = () => finishModal(modalHandler);
+document.getElementById("modalAlt").onclick = () => finishModal(modalAltHandler);
+
+// Imports that look like another version of a tracked mod are asked about one at a time
+const duplicateQueue = [];
+function showNextDuplicate() {
+  if (duplicateQueue.length === 0 || document.getElementById("modalBackdrop").classList.contains("active")) return;
+  const d = duplicateQueue.shift();
+  const label = (name, ver) => (ver ? `${name} (${ver})` : name);
+  const answer = (choice) => () => post({ cmd: "resolve_import", token: d.token, choice });
+  openModal({
+    title: t("modal_dup_title"),
+    body: t("modal_dup_body", {
+      existing: label(d.existing_name, d.existing_version),
+      incoming: label(d.incoming_name, d.incoming_version),
+      file: d.file,
+    }),
+    confirmText: t("modal_dup_replace"),
+    altText: t("modal_dup_separate"),
+    onConfirm: answer("replace"),
+    onAlt: answer("separate"),
+    onCancel: answer("skip"),
+  });
+}
 document.getElementById("modalInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") document.getElementById("modalConfirm").click();
-  if (e.key === "Escape") closeModal();
 });
+
+// Dropdown menus
+function closeMenus(refocus = false) {
+  document.querySelectorAll(".menu.open").forEach((m) => {
+    m.classList.remove("open");
+    const btn = document.querySelector(`[data-menu="${m.id}"]`);
+    btn.setAttribute("aria-expanded", "false");
+    if (refocus) btn.focus();
+  });
+}
+document.querySelectorAll("[data-menu]").forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = document.getElementById(btn.dataset.menu);
+    const open = !menu.classList.contains("open");
+    closeMenus();
+    if (open) {
+      menu.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+    }
+  });
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".menu") || e.target.closest(".menu-item, .preset-del")) closeMenus();
+});
+
+// Errors stay until dismissed; warnings fade. Routine messages use the footer unless a dialog covers it.
+const TOAST_MS = { error: 0, warn: 9000, ok: 4000, info: 4000 };
+function showToast(msg, kind) {
+  const box = document.getElementById("toasts");
+  for (const old of [...box.children]) {
+    if (old.dataset.msg === msg || (kind !== "error" && !old.classList.contains("error"))) old.remove();
+  }
+  while (box.children.length >= 4) box.firstElementChild.remove();
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.dataset.msg = msg;
+  el.setAttribute("role", kind === "error" || kind === "warn" ? "alert" : "status");
+  const text = document.createElement("div");
+  text.className = "toast-text";
+  text.textContent = msg;
+  const x = document.createElement("button");
+  x.className = "toast-close";
+  x.textContent = "✕";
+  x.title = t("btn_dismiss");
+  x.setAttribute("aria-label", t("btn_dismiss"));
+  x.onclick = () => el.remove();
+  el.append(text, x);
+  box.appendChild(el);
+  if (TOAST_MS[kind]) setTimeout(() => el.remove(), TOAST_MS[kind]);
+}
 
 function setStatus(msg, kind = "info") {
   const el = document.getElementById("statusMsg");
   el.textContent = msg || "Ready.";
   el.className = "footer-msg" + (kind === "ok" ? " ok" : kind === "warn" ? " warn" : kind === "error" ? " error" : "");
+  if (msg && (kind === "error" || kind === "warn" || document.querySelector(".modal-backdrop.active"))) showToast(msg, kind);
 }
 
 function escapeHtml(s) {
@@ -918,6 +1091,76 @@ function syncUpdateAllButton(btn, catState, updatableMods, busy) {
   }
 }
 
+// The preset matching what is enabled right now. Order only matters for addons.
+function findActivePreset() {
+  const isAddon = (m) => m.kind === "addon" || m.kind === "hybrid";
+  const byId = new Map((state.mods || []).map((m) => [m.id, m]));
+  const on = (state.mods || []).filter((m) => m.enabled);
+  const onKey = on.map((m) => m.id).sort().join("|");
+  const onOrder = on.filter(isAddon).map((m) => m.id).join("|");
+  return state.presets.find((p) => {
+    const have = p.enabled_ids.filter((id) => byId.has(id));
+    if (have.length === 0 && p.enabled_ids.length > 0) return false;
+    return [...have].sort().join("|") === onKey &&
+      have.filter((id) => isAddon(byId.get(id))).join("|") === onOrder;
+  });
+}
+
+function renderPresets(busy) {
+  const active = findActivePreset();
+  document.getElementById("presetLabel").textContent = active
+    ? t("preset_active_label", { name: active.name })
+    : t("presets_count", { n: state.presets.length });
+  document.getElementById("btnPresets").disabled = !state.game_dir;
+  document.getElementById("btnSavePreset").disabled = !state.game_dir;
+  const installed = new Set((state.mods || []).map((m) => m.id));
+  const list = document.getElementById("presetList");
+  if (state.presets.length === 0) {
+    list.innerHTML = `<div class="menu-note">${escapeHtml(t("presets_empty"))}</div>`;
+    return;
+  }
+  list.innerHTML = state.presets.map((p) => {
+    const missing = p.enabled_ids.filter((id) => !installed.has(id)).length;
+    const count = missing
+      ? t("preset_missing_count", { n: missing })
+      : t("preset_mods_short", { n: p.enabled_ids.length });
+    const name = escapeHtml(p.name);
+    const del = escapeHtml(t("preset_delete_title", { name: p.name }));
+    return `
+      <div class="preset-row">
+        <button class="menu-item" role="menuitem" data-preset-apply="${name}" title="${name}" ${busy ? "disabled" : ""}>
+          <span class="preset-check">${p === active ? "✓" : ""}</span>
+          <span class="preset-name">${name}</span>
+          <span class="preset-count${missing ? " missing" : ""}">${escapeHtml(count)}</span>
+        </button>
+        <button class="preset-del" data-preset-delete="${name}" title="${del}" aria-label="${del}">✕</button>
+      </div>`;
+  }).join("");
+}
+
+let noticesExpanded = false;
+function renderNotices() {
+  const box = document.getElementById("notices");
+  box.querySelectorAll(".notice-more").forEach((b) => b.remove());
+  const rows = [...box.querySelectorAll(".banner")];
+  rows.forEach((r) => r.classList.remove("collapsed"));
+  const visible = rows.filter((r) => !r.classList.contains("hidden"));
+  if (visible.length < 2) {
+    noticesExpanded = false;
+    return;
+  }
+  if (!noticesExpanded) visible.slice(1).forEach((r) => r.classList.add("collapsed"));
+  const more = document.createElement("button");
+  more.className = "btn sm notice-more";
+  more.setAttribute("aria-expanded", String(noticesExpanded));
+  more.textContent = noticesExpanded ? t("notices_less") : t("notices_more", { n: visible.length - 1 });
+  more.onclick = () => {
+    noticesExpanded = !noticesExpanded;
+    renderNotices();
+  };
+  visible[0].querySelector(".banner-actions").appendChild(more);
+}
+
 function render() {
   applyStaticI18n();
   const locked = state.running_processes && state.running_processes.length > 0;
@@ -946,6 +1189,7 @@ function render() {
 
   document.getElementById("btnLaunch").disabled = busy || !state.game_dir;
   document.getElementById("btnVanilla").disabled = busy || !state.game_dir;
+  document.getElementById("btnAdd").disabled = busy || !state.game_dir;
   document.getElementById("btnAddArchive").disabled = busy || !state.game_dir;
   document.getElementById("btnAddFolder").disabled = busy || !state.game_dir;
   document.getElementById("btnRefresh").disabled = busy || catState.loading || !state.game_dir;
@@ -956,19 +1200,10 @@ function render() {
   // Render Get Mods catalog list
   renderCatalog(locked, busy, updatableMods);
 
-  // Presets dropdown
-  const sel = document.getElementById("presetSelect");
-  sel.innerHTML = `<option value="">${escapeHtml(t("presets_count", { n: state.presets.length }))}</option>`;
-  for (const p of state.presets) {
-    const opt = document.createElement("option");
-    opt.value = p.name;
-    opt.textContent = t("preset_mods_count", { name: p.name, n: p.enabled_ids.length });
-    sel.appendChild(opt);
-  }
-  sel.disabled = busy || state.presets.length === 0;
+  renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.7.1");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.8.0");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1019,7 +1254,9 @@ function render() {
     const incKey = inc.kind === "crash" ? "incident_crash" : inc.kind === "hang" ? "incident_hang" : inc.kind === "coop_desync" ? "incident_coop_desync" : "incident_default";
     const prefix = t(incKey);
     const detail = inc.headline ? ` — ${inc.headline}` : "";
-    document.getElementById("incidentText").textContent = `${prefix}${detail}`;
+    const itext = document.getElementById("incidentText");
+    itext.textContent = `${prefix}${detail}`;
+    itext.title = inc.headline || "";
     ibanner.classList.remove("hidden");
   } else {
     ibanner.classList.add("hidden");
@@ -1042,12 +1279,15 @@ function render() {
   const banner = document.getElementById("unmanagedBanner");
   if (state.unmanaged && state.unmanaged.length > 0) {
     const names = state.unmanaged.map((u) => u.name).join(", ");
-    document.getElementById("unmanagedText").textContent =
-      t("banner_unmanaged", { n: state.unmanaged.length, names });
+    const utext = document.getElementById("unmanagedText");
+    utext.textContent = t("banner_unmanaged", { n: state.unmanaged.length, names });
+    utext.title = names;
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
   }
+
+  renderNotices();
 
   // Counters
   const total = state.mods.length;
@@ -1458,18 +1698,40 @@ document.getElementById("btnSavePreset").onclick = () => {
   openModal({
     title: t("modal_preset_title"),
     body: t("modal_preset_body"),
-    confirmText: t("btn_save_preset"),
+    confirmText: t("modal_preset_confirm"),
     input: true,
-    onConfirm: (name) => {
-      if (name && name.trim()) post({ cmd: "save_preset", name: name.trim() });
+    onConfirm: (raw) => {
+      const name = (raw || "").trim();
+      if (!name) return;
+      const save = () => post({ cmd: "save_preset", name });
+      const existing = state.presets.find((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (!existing) return save();
+      openModal({
+        title: t("modal_overwrite_title"),
+        body: t("modal_overwrite_body", { name: existing.name }),
+        confirmText: t("modal_overwrite_confirm"),
+        danger: true,
+        onConfirm: save,
+      });
     },
   });
 };
 
-document.getElementById("presetSelect").addEventListener("change", (e) => {
-  const name = e.target.value;
-  e.target.value = "";
-  if (name) post({ cmd: "apply_preset", name });
+document.getElementById("presetList").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-preset-delete]");
+  if (del) {
+    const name = del.dataset.presetDelete;
+    openModal({
+      title: t("modal_delpreset_title"),
+      body: t("modal_delpreset_body", { name }),
+      confirmText: t("modal_delpreset_confirm"),
+      danger: true,
+      onConfirm: () => post({ cmd: "delete_preset", name }),
+    });
+    return;
+  }
+  const apply = e.target.closest("[data-preset-apply]");
+  if (apply && !apply.disabled) post({ cmd: "apply_preset", name: apply.dataset.presetApply });
 });
 
 // Interactive drag-to-resize for catalog & settings modals + viewport clamping
@@ -1544,6 +1806,10 @@ window.addEventListener("resize", () => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (document.querySelector(".menu.open")) {
+    closeMenus(true);
+    return;
+  }
   if (document.getElementById("modalBackdrop").classList.contains("active")) {
     closeModal();
   } else if (document.getElementById("crashBackdrop").classList.contains("active")) {
@@ -1590,6 +1856,9 @@ if (window.chrome && window.chrome.webview) {
     if (msg.type === "state") {
       state = msg.data;
       render();
+    } else if (msg.type === "import_duplicates" && msg.data) {
+      duplicateQueue.push(...msg.data);
+      showNextDuplicate();
     } else if (msg.type === "crash_preview" && msg.data) {
       renderCrashPreview(msg.data);
     } else if (msg.type === "crash_upload_result" && msg.data) {

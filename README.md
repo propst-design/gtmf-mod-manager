@@ -43,9 +43,10 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - Full support for DLL mods like [gtmf-coop](https://github.com/propst-design/gtmf-coop) (`dinput8.dll`), Trench Digging (`winmm.dll`), ReShade, and loose `data/` overrides.
   - **Collision guard** — refuses to silently clobber colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
   - **Config preservation** — syncs modified `.ini` / `.cfg` / `.json` / `.toml` files back to staging before disabling so your settings survive toggles.
+- **Safe manual updates** — importing a newer copy of a mod you already have asks whether to **replace** it (keeps load order and `.ini` settings) or install it separately.
 - **Presets & 1-Click Restore Vanilla**
-  - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click.
-  - Click **Vanilla** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
+  - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click. The toolbar shows the active preset; delete presets with **✕** in the menu.
+  - Choose **⋯ → Turn off all mods (vanilla)** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
 - **Settings & Custom Mod Storage**
   - Click **Settings** to inspect disk usage, open folders, or safely move your Mod Storage / Staging folder across drives (`C:` -> `D:`/`E:`) with verified copy-and-verify migration.
 - **Safety First**

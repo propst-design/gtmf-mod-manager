@@ -13,6 +13,7 @@
 #include <ctime>
 #include <fstream>
 #include <set>
+#include <regex>
 #include <sstream>
 #include <unordered_set>
 
@@ -20,6 +21,17 @@ namespace gtmf {
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
+
+struct ClassifiedPackage {
+    std::string kind; // "addon" | "dll" | "hybrid"
+    std::string suggested_id;
+    std::string addon_folder_hint;
+    std::string name;
+    std::string authors;
+    std::string version;
+    fs::path addon_src; // empty if no addon
+    std::unordered_map<std::string, fs::path> root_files_map;
+};
 
 namespace {
 
@@ -276,17 +288,6 @@ struct TempDirGuard {
         std::error_code ec;
         fs::remove_all(path, ec);
     }
-};
-
-struct ClassifiedPackage {
-    std::string kind; // "addon" | "dll" | "hybrid"
-    std::string suggested_id;
-    std::string addon_folder_hint;
-    std::string name;
-    std::string authors;
-    std::string version;
-    fs::path addon_src; // empty if no addon
-    std::unordered_map<std::string, fs::path> root_files_map;
 };
 
 struct ModManifestMeta {
@@ -549,6 +550,55 @@ ModRecord mod_from_json(const json& j) {
     m.source_repo = j.value("source_repo", "");
     m.installed_tag = j.value("installed_tag", "");
     return m;
+}
+
+// Builds a complete stage directory (addon/ + root/) for a classified package.
+void write_stage_payload(
+    const ClassifiedPackage& cls,
+    const fs::path& target_stage,
+    const std::string& addon_folder,
+    const std::unordered_map<std::string, std::vector<uint8_t>>& preserved_configs,
+    std::vector<std::string>& out_root_files
+) {
+    std::error_code ec;
+    if (fs::exists(target_stage, ec)) fs::remove_all(target_stage);
+    fs::create_directories(target_stage);
+
+    if (!cls.addon_src.empty() && !addon_folder.empty()) {
+        safe_copy_tree(cls.addon_src, target_stage / "addon");
+        fs::remove(target_stage / "addon" / "gtmf_mod.json", ec);
+    }
+
+    out_root_files.clear();
+    if (cls.root_files_map.empty()) return;
+    fs::path root_stage = target_stage / "root";
+    fs::create_directories(root_stage);
+    std::vector<std::string> keys;
+    keys.reserve(cls.root_files_map.size());
+    for (const auto& [k, _] : cls.root_files_map) keys.push_back(k);
+    std::sort(keys.begin(), keys.end());
+    for (const auto& rel : keys) {
+        std::string norm = norm_rel(rel);
+        if (to_lower(norm) == "data/paths.cfgpack") continue;
+        fs::path dst = root_stage / fs::u8path(norm);
+        fs::create_directories(dst.parent_path());
+        // Preserve existing user-edited .ini/.cfg/.json/.toml config across updates!
+        auto pit = preserved_configs.find(to_lower(norm));
+        if (pit != preserved_configs.end()) {
+            atomic_write_bytes(dst, pit->second);
+        } else {
+            fs::copy_file(cls.root_files_map.at(rel), dst, fs::copy_options::overwrite_existing);
+        }
+        out_root_files.push_back(norm);
+    }
+}
+
+// "my_mod_v1_2" / "my_mod_1_2_0" -> "my_mod". Requires a "v" or 2+ number groups so
+// names that merely end in a number ("panzer_4", "tiger2") are left alone.
+std::string strip_version_suffix(const std::string& id) {
+    static const std::regex kVer("[_-](v[0-9]+([_.-][0-9]+)*|[0-9]+([_.-][0-9]+)+)$");
+    std::string out = std::regex_replace(id, kVer, "");
+    return out.empty() ? id : out;
 }
 
 } // namespace
@@ -954,7 +1004,7 @@ std::string ModManager::unique_addon_folder(const std::string& base, const std::
     }
 }
 
-ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after) {
+ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after, ImportMode mode) {
     fs::path src = fs::weakly_canonical(source_path);
     std::error_code ec;
     if (!fs::exists(src, ec)) {
@@ -974,6 +1024,24 @@ ModRecord ModManager::import_mod(const fs::path& source_path, bool enable_after)
     }
 
     auto cls = classify_extracted_tree(tmp.path, default_name);
+    if (mode != ImportMode::Separate) {
+        int match = find_import_match(cls);
+        if (match >= 0) {
+            const ModRecord existing = mods_[match];
+            if (mode == ImportMode::Ask) {
+                throw DuplicateModError(
+                    existing.id, existing.name,
+                    !existing.installed_tag.empty() ? existing.installed_tag : existing.version,
+                    cls.name, cls.version
+                );
+            }
+            // Keep source_repo so GitHub updates still work, but drop the tag: this copy is a local file
+            return replace_payload(
+                existing.id, cls, cls.name, cls.authors, cls.version,
+                existing.source_repo, "", src.filename().u8string()
+            );
+        }
+    }
     std::string id = unique_id(cls.suggested_id);
     fs::path stage = mod_stage_dir(id);
     if (fs::exists(stage, ec)) fs::remove_all(stage);
@@ -1075,43 +1143,6 @@ ModRecord ModManager::install_or_update_from_github(
         }
     }
 
-    auto apply_staged_payload = [&](const fs::path& target_stage,
-                                    const std::string& addon_folder,
-                                    const std::unordered_map<std::string, std::vector<uint8_t>>& preserved_configs,
-                                    std::vector<std::string>& out_root_files) {
-        if (fs::exists(target_stage, ec)) fs::remove_all(target_stage);
-        fs::create_directories(target_stage);
-
-        if (!cls.addon_src.empty() && !addon_folder.empty()) {
-            safe_copy_tree(cls.addon_src, target_stage / "addon");
-            fs::remove(target_stage / "addon" / "gtmf_mod.json", ec);
-        }
-
-        out_root_files.clear();
-        if (!cls.root_files_map.empty()) {
-            fs::path root_stage = target_stage / "root";
-            fs::create_directories(root_stage);
-            std::vector<std::string> keys;
-            keys.reserve(cls.root_files_map.size());
-            for (const auto& [k, _] : cls.root_files_map) keys.push_back(k);
-            std::sort(keys.begin(), keys.end());
-            for (const auto& rel : keys) {
-                std::string norm = norm_rel(rel);
-                if (to_lower(norm) == "data/paths.cfgpack") continue;
-                fs::path dst = root_stage / fs::u8path(norm);
-                fs::create_directories(dst.parent_path());
-                // Preserve existing user-edited .ini/.cfg/.json/.toml config across updates!
-                auto pit = preserved_configs.find(to_lower(norm));
-                if (pit != preserved_configs.end()) {
-                    atomic_write_bytes(dst, pit->second);
-                } else {
-                    fs::copy_file(cls.root_files_map.at(rel), dst, fs::copy_options::overwrite_existing);
-                }
-                out_root_files.push_back(norm);
-            }
-        }
-    };
-
     std::string final_kind = cls.kind;
     if (final_kind == "hybrid" && cls.root_files_map.empty()) final_kind = "addon";
     std::string final_name = cls.name.empty() ? def_name : cls.name;
@@ -1125,7 +1156,7 @@ ModRecord ModManager::install_or_update_from_github(
         fs::path stage = mod_stage_dir(id);
         try {
             std::vector<std::string> root_files;
-            apply_staged_payload(stage, addon_folder, {}, root_files);
+            write_stage_payload(cls, stage, addon_folder, {}, root_files);
             if (final_kind == "dll" && root_files.empty()) {
                 throw ModManagerError("No deployable mod files were found in this release archive.");
             }
@@ -1153,47 +1184,99 @@ ModRecord ModManager::install_or_update_from_github(
     }
 
     // Case 2: In-place update (preserves load-order slot & user .ini configs!)
-    std::string mod_id = mods_[existing_idx].id;
-    bool was_enabled = mods_[existing_idx].enabled;
+    return replace_payload(
+        mods_[existing_idx].id, cls, final_name, final_author, final_ver,
+        source_repo, release_tag, "GitHub: " + source_repo
+    );
+}
+
+int ModManager::find_import_match(const ClassifiedPackage& cls) const {
+    const std::string id = to_lower(cls.suggested_id);
+    for (size_t i = 0; i < mods_.size(); ++i) {
+        if (to_lower(mods_[i].id) == id) return static_cast<int>(i);
+    }
+    const std::string base = strip_version_suffix(id);
+    for (size_t i = 0; i < mods_.size(); ++i) {
+        if (strip_version_suffix(to_lower(mods_[i].id)) == base) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+ModRecord ModManager::replace_payload(
+    const std::string& mod_id_in,
+    const ClassifiedPackage& cls,
+    const std::string& name,
+    const std::string& author,
+    const std::string& version,
+    const std::string& source_repo,
+    const std::string& installed_tag,
+    const std::string& source_note
+) {
+    require_game_closed();
+    const std::string mod_id = mod_id_in; // callers may pass a reference into mods_
+    std::string kind = cls.kind;
+    if (kind == "hybrid" && cls.root_files_map.empty()) kind = "addon";
+    if (kind == "dll" && cls.root_files_map.empty()) {
+        throw ModManagerError("No deployable mod files were found in this package.");
+    }
 
     // If enabled, disable first so live user configs sync into stage/root cleanly
-    if (was_enabled) {
-        disable_mod(mod_id);
-    }
+    const bool was_enabled = get_mod(mod_id).enabled;
+    if (was_enabled) disable_mod(mod_id);
 
-    // Snapshot user config files from current stage/root before replacing stage
-    std::unordered_map<std::string, std::vector<uint8_t>> preserved_configs;
-    fs::path old_stage = mod_stage_dir(mod_id);
-    if (fs::is_directory(old_stage / "root", ec)) {
-        for (const auto& rel : iter_files_rel(old_stage / "root")) {
-            if (has_extension_in(rel, kUserConfigExts)) {
-                preserved_configs[to_lower(rel)] = read_file_bytes(old_stage / "root" / fs::u8path(rel));
+    std::error_code ec;
+    const fs::path stage = mod_stage_dir(mod_id);
+    const fs::path incoming = mods_dir() / (mod_id + ".incoming");
+    const fs::path previous = mods_dir() / (mod_id + ".previous");
+    std::string addon_folder = get_mod(mod_id).addon_folder;
+    std::vector<std::string> root_files;
+
+    // Build the new stage beside the old one and swap, so a failed copy never loses the working version
+    try {
+        std::unordered_map<std::string, std::vector<uint8_t>> preserved_configs;
+        if (fs::is_directory(stage / "root", ec)) {
+            for (const auto& rel : iter_files_rel(stage / "root")) {
+                if (has_extension_in(rel, kUserConfigExts)) {
+                    preserved_configs[to_lower(rel)] = read_file_bytes(stage / "root" / fs::u8path(rel));
+                }
             }
         }
+        if (cls.addon_src.empty()) {
+            addon_folder.clear();
+        } else if (addon_folder.empty()) {
+            addon_folder = unique_addon_folder(cls.addon_folder_hint, mod_id);
+        }
+        write_stage_payload(cls, incoming, addon_folder, preserved_configs, root_files);
+        if (fs::exists(previous, ec)) fs::remove_all(previous);
+        if (fs::exists(stage, ec)) fs::rename(stage, previous);
+        try {
+            fs::rename(incoming, stage);
+        } catch (...) {
+            fs::rename(previous, stage, ec);
+            throw;
+        }
+    } catch (...) {
+        fs::remove_all(incoming, ec);
+        if (was_enabled) {
+            try { enable_mod(mod_id); } catch (...) {}
+        }
+        throw;
     }
+    fs::remove_all(previous, ec);
 
     ModRecord& mod = get_mod_mut(mod_id);
-    std::string addon_folder = mod.addon_folder;
-    if (!cls.addon_src.empty() && addon_folder.empty()) {
-        addon_folder = unique_addon_folder(cls.addon_folder_hint, mod_id);
-    }
-
-    std::vector<std::string> root_files;
-    apply_staged_payload(old_stage, addon_folder, preserved_configs, root_files);
-    mod.name = final_name;
-    mod.kind = final_kind;
-    mod.addon_folder = cls.addon_src.empty() ? "" : addon_folder;
-    if (!final_author.empty()) mod.authors = final_author;
-    if (!final_ver.empty()) mod.version = final_ver;
+    mod.name = name;
+    mod.kind = kind;
+    mod.addon_folder = addon_folder;
+    if (!author.empty()) mod.authors = author;
+    mod.version = version;
     mod.root_files = root_files;
     mod.source_repo = source_repo;
-    mod.installed_tag = release_tag;
-    mod.source_note = "GitHub: " + source_repo;
+    mod.installed_tag = installed_tag;
+    mod.source_note = source_note;
     save_state();
 
-    if (was_enabled) {
-        return enable_mod(mod_id);
-    }
+    if (was_enabled) return enable_mod(mod_id);
     return mod;
 }
 
@@ -1527,7 +1610,7 @@ void ModManager::save_preset(const std::string& name) {
     save_state();
 }
 
-void ModManager::apply_preset(const std::string& name) {
+std::vector<std::string> ModManager::apply_preset(const std::string& name) {
     require_game_closed();
     const PresetRecord* found = nullptr;
     for (const auto& p : presets_) {
@@ -1562,13 +1645,14 @@ void ModManager::apply_preset(const std::string& name) {
     save_state();
 
     // 3. Enable all preset mods that still exist
+    std::vector<std::string> missing;
     for (const auto& id : found->enabled_ids) {
-        bool exists = false;
-        for (const auto& m : mods_) { if (m.id == id) { exists = true; break; } }
-        if (exists) enable_mod(id);
+        if (placed.count(id)) enable_mod(id);
+        else missing.push_back(id);
     }
     rebuild_paths_cfgpack();
     save_state();
+    return missing;
 }
 
 void ModManager::delete_preset(const std::string& name) {

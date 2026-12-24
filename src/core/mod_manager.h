@@ -23,6 +23,25 @@ public:
     using ModManagerError::ModManagerError;
 };
 
+struct ClassifiedPackage; // internal: classified contents of an extracted mod package
+
+// How import_mod treats a package that looks like another version of a tracked mod.
+enum class ImportMode {
+    Separate, // always add as a new entry
+    Ask,      // throw DuplicateModError (library untouched) so the caller can ask the user
+    Replace,  // update the matching entry in place (keeps load-order slot & user configs)
+};
+
+class DuplicateModError : public ModManagerError {
+public:
+    DuplicateModError(std::string id, std::string name, std::string version, std::string in_name, std::string in_version)
+        : ModManagerError("'" + in_name + "' is already in your mod list."),
+          existing_id(std::move(id)), existing_name(std::move(name)), existing_version(std::move(version)),
+          incoming_name(std::move(in_name)), incoming_version(std::move(in_version)) {}
+    std::string existing_id, existing_name, existing_version;
+    std::string incoming_name, incoming_version;
+};
+
 struct ModRecord {
     std::string id;
     std::string name;
@@ -103,7 +122,11 @@ public:
     ModRecord adopt_detected_mod(const DetectedMod& detected);
     std::vector<ModRecord> adopt_all_detected();
 
-    ModRecord import_mod(const std::filesystem::path& source_path, bool enable_after = false);
+    ModRecord import_mod(
+        const std::filesystem::path& source_path,
+        bool enable_after = false,
+        ImportMode mode = ImportMode::Separate
+    );
     ModRecord install_or_update_from_github(
         const std::filesystem::path& archive_path,
         const std::string& preferred_id,
@@ -123,7 +146,7 @@ public:
 
     // Presets
     void save_preset(const std::string& name);
-    void apply_preset(const std::string& name);
+    std::vector<std::string> apply_preset(const std::string& name); // returns preset mod ids that are no longer installed
     void delete_preset(const std::string& name);
 
     // Cross-addon .flatdata (AZP3) table conflict analysis & auto-merger
@@ -156,6 +179,17 @@ private:
     bool plugin_loader_backed_up_existing_ = false;
 
     ModRecord& get_mod_mut(const std::string& mod_id);
+    int find_import_match(const ClassifiedPackage& cls) const; // index into mods_, or -1
+    ModRecord replace_payload(
+        const std::string& mod_id,
+        const ClassifiedPackage& cls,
+        const std::string& name,
+        const std::string& author,
+        const std::string& version,
+        const std::string& source_repo,
+        const std::string& installed_tag,
+        const std::string& source_note
+    );
     bool has_enabled_plugin_files() const;
     void sync_plugin_loader();
     bool find_vanilla_config(

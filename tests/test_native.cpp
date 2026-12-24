@@ -1018,6 +1018,66 @@ int main() {
         std::cout << "  [PASS] Windows UI language detection & preference validation\n";
     }
 
+    // Test 13: Replace-on-import, duplicate detection, and preset delete / missing-mod reporting
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+
+        fs::path hook1 = ws.root / "cool_hook_v1.0.zip";
+        write_zip(hook1, {{"cool.dll", {'V', '1'}}, {"cool.ini", {'d', 'e', 'f'}}, {"old_only.dll", {'O'}}});
+        fs::path hook2 = ws.root / "cool_hook_v1.1.zip";
+        write_zip(hook2, {{"cool.dll", {'V', '2'}}, {"cool.ini", {'n', 'e', 'w'}}});
+        fs::path other = ws.root / "panzer_3.zip";
+        write_zip(other, {{"p3.dll", {'3'}}});
+        fs::path other2 = ws.root / "panzer_4.zip";
+        write_zip(other2, {{"p4.dll", {'4'}}});
+
+        auto first = mm.import_mod(hook1, true, ImportMode::Ask);
+        mm.import_mod(other, false, ImportMode::Ask);
+        mm.import_mod(other2, false, ImportMode::Ask); // trailing number alone is not a version
+        CHECK(mm.mods().size() == 3);
+        write_text(gd / "cool.ini", "user");
+
+        // Ask: reports the match and leaves everything untouched
+        bool asked = false;
+        try { mm.import_mod(hook2, false, ImportMode::Ask); }
+        catch (const DuplicateModError& d) { asked = d.existing_id == first.id; }
+        CHECK(asked);
+        CHECK(mm.mods().size() == 3);
+        CHECK(fs::exists(gd / "old_only.dll"));
+
+        // Replace: same slot, still enabled, user config kept, stale files gone
+        auto rep = mm.import_mod(hook2, false, ImportMode::Replace);
+        CHECK(rep.id == first.id && rep.enabled);
+        CHECK(mm.mods().size() == 3 && mm.mods()[0].id == first.id);
+        CHECK(read_bytes(gd / "cool.dll") == (std::vector<uint8_t>{'V', '2'}));
+        CHECK(read_bytes(gd / "cool.ini") == (std::vector<uint8_t>{'u', 's', 'e', 'r'}));
+        CHECK(!fs::exists(gd / "old_only.dll"));
+        CHECK(!fs::exists(mm.mods_dir() / (first.id + ".incoming")));
+        CHECK(!fs::exists(mm.mods_dir() / (first.id + ".previous")));
+
+        // Separate: explicit second copy
+        auto sep = mm.import_mod(hook2, false, ImportMode::Separate);
+        CHECK(sep.id != first.id && mm.mods().size() == 4);
+
+        // Presets report mods that are gone, and can be deleted (case-insensitively)
+        mm.save_preset("Hooks");
+        CHECK(mm.apply_preset("Hooks").empty());
+        mm.remove_mod(first.id);
+        auto missing = mm.apply_preset("Hooks");
+        CHECK(missing.size() == 1 && missing[0] == first.id);
+        mm.delete_preset("HOOKS");
+        CHECK(mm.presets().empty());
+        ModManager reloaded(gd, st, []() { return std::vector<std::string>{}; });
+        CHECK(reloaded.presets().empty());
+
+        std::cout << "  [PASS] Replace-on-import, duplicate detection, and preset management\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

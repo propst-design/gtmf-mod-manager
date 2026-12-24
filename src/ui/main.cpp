@@ -24,6 +24,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -759,6 +760,7 @@ struct AppHost {
         if (it != custom_store_dirs.end() && !it->second.empty()) {
             store = fs::u8path(it->second);
         }
+        pending_imports.clear();
         manager = std::make_unique<gtmf::ModManager>(game_dir, store, nullptr, load_embedded_plugin_loader);
         has_session_run = false;
         session_baseline = gtmf::crash::capture_session_baseline(game_dir);
@@ -986,6 +988,68 @@ struct AppHost {
         webview->PostWebMessageAsJson(wjson.c_str());
     }
 
+    // Packages waiting for the user's "replace or install separately" answer. Paths stay on the
+    // host side; the page only ever sees an opaque token.
+    std::map<uint64_t, fs::path> pending_imports;
+    uint64_t next_import_token = 1;
+
+    std::string catalog_name_for(const std::string& mod_id) {
+        std::lock_guard<std::mutex> lk(catalog_mtx);
+        const auto* c = gtmf::updater::find_catalog_entry_for_mod(catalog_entries, mod_id, "");
+        return c && !c->name.empty() ? c->name : mod_id;
+    }
+
+    void import_paths(const std::vector<fs::path>& paths) {
+        if (paths.empty()) return;
+        int imported = 0;
+        std::string last_name;
+        std::string errors;
+        json duplicates = json::array();
+        for (const auto& p : paths) {
+            try {
+                last_name = manager->import_mod(p, false, gtmf::ImportMode::Ask).name;
+                ++imported;
+            } catch (const gtmf::DuplicateModError& dup) {
+                uint64_t token = next_import_token++;
+                pending_imports[token] = p;
+                duplicates.push_back({
+                    {"token", token},
+                    {"existing_name", dup.existing_name},
+                    {"existing_version", dup.existing_version},
+                    {"incoming_name", dup.incoming_name},
+                    {"incoming_version", dup.incoming_version},
+                    {"file", p.filename().u8string()},
+                });
+            } catch (const std::exception& ex) {
+                errors += (errors.empty() ? "" : "\n") + p.filename().u8string() + ": " + ex.what();
+            }
+        }
+        if (imported == 1) {
+            push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
+        } else if (imported > 1) {
+            push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
+        }
+        if (!errors.empty()) push_state(errors, "error");
+        if (!duplicates.empty() && webview) {
+            json msg = {{"type", "import_duplicates"}, {"data", duplicates}};
+            webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
+        }
+    }
+
+    void resolve_import(uint64_t token, const std::string& choice) {
+        auto it = pending_imports.find(token);
+        if (it == pending_imports.end()) return;
+        fs::path src = it->second;
+        pending_imports.erase(it);
+        if (choice == "replace") {
+            auto rec = manager->import_mod(src, false, gtmf::ImportMode::Replace);
+            push_state_i18n("status_mod_replaced", {{"name", rec.name}}, "Replaced '" + rec.name + "' (settings and load order kept).", "ok");
+        } else if (choice == "separate") {
+            auto rec = manager->import_mod(src, false, gtmf::ImportMode::Separate);
+            push_state_i18n("status_imported_one", {{"name", rec.name}}, "Imported '" + rec.name + "' — click OFF to enable.", "ok");
+        }
+    }
+
     void handle_message(const std::string& msg_json, ICoreWebView2WebMessageReceivedEventArgs* args) {
         try {
             json req = json::parse(msg_json);
@@ -1168,7 +1232,7 @@ struct AppHost {
             if (catalog_installing.load() || batch_updating) {
                 if (cmd == "toggle" || cmd == "repair" || cmd == "move" || cmd == "remove" ||
                     cmd == "adopt_all" || cmd == "add_archive" || cmd == "add_folder" ||
-                    cmd == "drop" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
+                    cmd == "drop" || cmd == "resolve_import" || cmd == "restore_vanilla" || cmd == "apply_preset" ||
                     cmd == "pick_store_dir" || cmd == "reset_store_dir" || cmd == "set_auto_merge" ||
                     cmd == "launch_game" || cmd == "pick_game_dir") {
                     push_state_i18n("status_wait_download", {}, "Wait for the current mod download/update to finish.", "warn");
@@ -1217,26 +1281,10 @@ struct AppHost {
                 push_state_i18n("status_adopted", {{"n", adopted.size()}}, "Now tracking " + std::to_string(adopted.size()) + " installed mod(s).", "ok");
             } else if (cmd == "add_archive") {
                 auto files = pick_archives_dialog(hwnd);
-                if (!files.empty()) {
-                    int imported = 0;
-                    std::string last_name;
-                    for (const auto& f : files) {
-                        auto rec = manager->import_mod(f, false);
-                        last_name = rec.name;
-                        ++imported;
-                    }
-                    if (imported == 1) {
-                        push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
-                    } else {
-                        push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
-                    }
-                }
+                import_paths(std::vector<fs::path>(files.begin(), files.end()));
             } else if (cmd == "add_folder") {
                 auto folder = pick_folder_dialog(hwnd, L"Select Mod Folder");
-                if (!folder.empty()) {
-                    auto rec = manager->import_mod(folder, false);
-                    push_state_i18n("status_imported_one", {{"name", rec.name}}, "Imported '" + rec.name + "' — click OFF to enable.", "ok");
-                }
+                if (!folder.empty()) import_paths({folder});
             } else if (cmd == "drop") {
                 ICoreWebView2WebMessageReceivedEventArgs2* args2 = nullptr;
                 if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&args2))) && args2) {
@@ -1244,8 +1292,7 @@ struct AppHost {
                     if (SUCCEEDED(args2->get_AdditionalObjects(&objs)) && objs) {
                         UINT count = 0;
                         objs->get_Count(&count);
-                        int imported = 0;
-                        std::string last_name;
+                        std::vector<fs::path> dropped;
                         for (UINT i = 0; i < count; ++i) {
                             IUnknown* unk = nullptr;
                             if (SUCCEEDED(objs->GetValueAtIndex(i, &unk)) && unk) {
@@ -1253,9 +1300,7 @@ struct AppHost {
                                 if (SUCCEEDED(unk->QueryInterface(IID_PPV_ARGS(&wvfile))) && wvfile) {
                                     LPWSTR path_ptr = nullptr;
                                     if (SUCCEEDED(wvfile->get_Path(&path_ptr)) && path_ptr) {
-                                        auto rec = manager->import_mod(fs::path(path_ptr), false);
-                                        last_name = rec.name;
-                                        ++imported;
+                                        dropped.emplace_back(path_ptr);
                                         CoTaskMemFree(path_ptr);
                                     }
                                     wvfile->Release();
@@ -1264,16 +1309,12 @@ struct AppHost {
                             }
                         }
                         objs->Release();
-                        if (imported > 0) {
-                            if (imported == 1) {
-                                push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
-                            } else {
-                                push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
-                            }
-                        }
+                        import_paths(dropped);
                     }
                     args2->Release();
                 }
+            } else if (cmd == "resolve_import") {
+                resolve_import(req.at("token").get<uint64_t>(), req.value("choice", "skip"));
             } else if (cmd == "restore_vanilla") {
                 int n = manager->disable_all_mods();
                 push_state_i18n("status_vanilla_restored", {{"n", n}}, "Restored clean vanilla (" + std::to_string(n) + " mod(s) disabled, paths.cfgpack reset).", "ok");
@@ -1283,8 +1324,21 @@ struct AppHost {
                 push_state_i18n("status_preset_saved", {{"name", name}}, "Saved preset '" + name + "'.", "ok");
             } else if (cmd == "apply_preset") {
                 std::string name = req.at("name").get<std::string>();
-                manager->apply_preset(name);
+                auto missing = manager->apply_preset(name);
+                if (!missing.empty()) {
+                    std::string names;
+                    for (const auto& id : missing) names += (names.empty() ? "" : ", ") + catalog_name_for(id);
+                    push_state_i18n(
+                        "status_preset_applied_missing", {{"name", name}, {"missing", names}},
+                        "Applied preset '" + name + "', but these mods are no longer installed: " + names + ".", "warn"
+                    );
+                    return;
+                }
                 push_state_i18n("status_preset_applied", {{"name", name}}, "Applied preset '" + name + "'.", "ok");
+            } else if (cmd == "delete_preset") {
+                std::string name = req.at("name").get<std::string>();
+                manager->delete_preset(name);
+                push_state_i18n("status_preset_deleted", {{"name", name}}, "Deleted preset '" + name + "'.", "ok");
             } else if (cmd == "open_game_dir") {
                 ShellExecuteW(hwnd, L"open", game_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd == "open_store_dir") {
