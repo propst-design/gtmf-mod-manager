@@ -1186,6 +1186,12 @@ int main() {
         std::cout << "  [PASS] Mod details, file list, and settings file lookup\n";
     }
 
+    CHECK(gtmf::updater::is_catalog_mod("tiger2", ""));
+    CHECK(gtmf::updater::is_catalog_mod("x", "propst-design/gtmf-coop"));
+    CHECK(gtmf::updater::is_catalog_mod("gtmf_2_player_co_op_mod", ""));
+    CHECK(!gtmf::updater::is_catalog_mod("tresk_2", ""));
+    CHECK(!gtmf::updater::is_catalog_mod("tiger2", "someone/else"));
+
     // Test 16: Community package layouts (readme beside core/, nested .gt3ext, several mods, modkit, refusals, repair)
     {
         TempWorkspace ws;

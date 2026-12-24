@@ -75,6 +75,9 @@ struct PendingModUpdate {
     CatalogModEntry catalog_entry;
 };
 
+// True for mods from our own catalog; anything else has not been tried in co-op. Works offline.
+bool is_catalog_mod(const std::string& mod_id, const std::string& source_repo);
+
 const CatalogModEntry* find_catalog_entry_for_mod(
     const std::vector<CatalogModEntry>& catalog,
     const std::string& mod_id,

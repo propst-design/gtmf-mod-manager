@@ -1183,6 +1183,7 @@ struct AppHost {
                 {"missing", snap.missing.count(m.id) ? snap.missing.at(m.id) : std::vector<std::string>{}},
                 {"health", snap.health.count(m.id) ? snap.health.at(m.id) : std::string("ok")},
                 {"load_rank", my_rank},
+                {"in_catalog", gtmf::updater::is_catalog_mod(m.id, m.source_repo)},
                 {"conflicts", c_arr},
                 {"update_available", mod_update_avail},
                 {"update_tag", mod_update_tag},

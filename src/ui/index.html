@@ -181,6 +181,8 @@
   .dl-bar.unknown .dl-fill { width: 30%; animation: dl-slide 1.2s ease-in-out infinite alternate; }
   @keyframes dl-slide { from { margin-left: 0; } to { margin-left: 70%; } }
 
+  #coopText { white-space: normal; overflow: visible; }
+
   /* Mod details */
   .mod-info { cursor: pointer; }
   .mod-info:hover .mod-name { text-decoration: underline; }
@@ -698,6 +700,14 @@
     </div>
   </div>
 
+  <!-- Co-op with mods nobody has tried in co-op -->
+  <div class="banner hidden" id="coopBanner">
+    <div class="banner-text" id="coopText"></div>
+    <div class="banner-actions">
+      <button class="btn sm" id="btnDismissCoop" data-i18n="btn_dismiss">Dismiss</button>
+    </div>
+  </div>
+
   <!-- Unmanaged Installed Mods Banner -->
   <div class="banner hidden" id="unmanagedBanner">
     <div class="banner-text" id="unmanagedText"></div>
@@ -721,7 +731,7 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.12.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.12.1</button>
     </div>
   </footer>
 </div>
@@ -967,7 +977,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.12.0",
+  app_version: "1.12.1",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -1359,7 +1369,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.12.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.12.1");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1430,6 +1440,16 @@ function render() {
   } else {
     ubanner.classList.add("hidden");
   }
+
+  // Co-op disclaimer; comes back when another untested mod is switched on
+  const untested = state.mods.some((m) => m.enabled && isCoopMod(m)) ? state.mods.filter((m) => m.enabled && !m.in_catalog) : [];
+  coopUntestedIds = untested.map((m) => m.id);
+  const coopText = document.getElementById("coopText");
+  coopText.textContent = t("banner_coop_untested", {
+    names: untested.slice(0, 3).map((m) => m.name).join(", ") + (untested.length > 3 ? " " + t("more_items", { n: untested.length - 3 }) : ""),
+  });
+  coopText.title = untested.map((m) => m.name).join(", ");
+  document.getElementById("coopBanner").classList.toggle("hidden", coopUntestedIds.every((id) => coopDismissed.has(id)));
 
   // Unmanaged banner
   const banner = document.getElementById("unmanagedBanner");
@@ -1590,6 +1610,10 @@ function render() {
 }
 
 let keepFocus = null; // list button to refocus once it is enabled again
+
+const isCoopMod = (m) => (m.root_files || []).some((f) => f.toLowerCase() === "gtmf_coop_bridge.exe");
+let coopUntestedIds = [];
+const coopDismissed = new Set();
 
 const isAddonMod = (m) => m.kind === "addon" || m.kind === "hybrid";
 
@@ -1810,6 +1834,7 @@ function renderDetails(d) {
       return `<p>${escapeHtml(t(key, { other, entries, winner: x.this_wins ? m.name : other }))}</p>`;
     }).join(""));
   }
+  if (!m.in_catalog) html += section(t("details_coop"), `<p>${escapeHtml(t("details_coop_untested"))}</p>`);
   const configs = d.files.filter((f) => f.config);
   if (configs.length > 0) {
     html += section(t("details_settings"), configs.map((f) => `
@@ -1927,6 +1952,10 @@ document.getElementById("btnToggleCrashOptIn").onclick = () => {
 document.getElementById("btnToggleCrashAlerts").onclick = () => {
   const cr = state.crash_reporting || {};
   post({ cmd: "set_crash_alerts", enabled: cr.alerts_enabled === false });
+};
+document.getElementById("btnDismissCoop").onclick = () => {
+  coopUntestedIds.forEach((id) => coopDismissed.add(id));
+  render();
 };
 document.getElementById("btnDismissIncident").onclick = () => post({ cmd: "dismiss_incident" });
 

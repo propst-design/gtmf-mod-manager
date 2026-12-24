@@ -294,6 +294,17 @@ bool is_mod_update_available(
     return is_newer_version(version, latest_tag);
 }
 
+bool is_catalog_mod(const std::string& mod_id, const std::string& source_repo) {
+    if (!source_repo.empty()) return _strnicmp(source_repo.c_str(), "propst-design/", 14) == 0;
+    for (const char* id : {
+        "gtmf_coop", "gtmf_trench_dig", "tiger2", "gore_mod", "gtmf_tactical_qol", "battlefield_fx",
+        "gtmf_2_player_co_op_mod", "gtmf_trench_digging_mod", // zips without gtmf_mod.json, added by hand
+    }) {
+        if (_stricmp(mod_id.c_str(), id) == 0) return true;
+    }
+    return false;
+}
+
 const CatalogModEntry* find_catalog_entry_for_mod(
     const std::vector<CatalogModEntry>& catalog,
     const std::string& mod_id,
