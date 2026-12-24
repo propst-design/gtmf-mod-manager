@@ -549,6 +549,7 @@ struct AppHost {
     std::string custom_crash_endpoint;
     std::string language_pref = "auto";
     bool game_was_running = false;
+    bool has_session_run = false;
     gtmf::crash::SessionBaseline session_baseline;
     gtmf::crash::DetectedIncident pending_incident;
 
@@ -570,6 +571,8 @@ struct AppHost {
         r.include_minidump = req.value("include_minidump", false);
         r.app_version = gtmf::kAppVersion;
         r.game_title = game_title;
+        r.has_session_baseline = has_session_run;
+        r.session_baseline = session_baseline;
         if (manager) {
             r.auto_merge_enabled = manager->auto_merge_enabled();
             r.merged_tables = manager->merged_tables();
@@ -757,6 +760,7 @@ struct AppHost {
             store = fs::u8path(it->second);
         }
         manager = std::make_unique<gtmf::ModManager>(game_dir, store, nullptr, load_embedded_plugin_loader);
+        has_session_run = false;
         session_baseline = gtmf::crash::capture_session_baseline(game_dir);
         pending_incident = {};
         save_config();
@@ -1354,6 +1358,7 @@ struct AppHost {
         bool changed = (running != last_running);
 
         if (!game_was_running && is_running && !game_dir.empty()) {
+            has_session_run = true;
             session_baseline = gtmf::crash::capture_session_baseline(game_dir);
             pending_incident = {};
             changed = true;

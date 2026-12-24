@@ -101,6 +101,33 @@ int64_t file_mtime_ticks(const fs::path& p) {
     return ft.time_since_epoch().count();
 }
 
+uint64_t file_creation_ticks(const fs::path& p) {
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    ULARGE_INTEGER u = {};
+    u.LowPart = fad.ftCreationTime.dwLowDateTime;
+    u.HighPart = fad.ftCreationTime.dwHighDateTime;
+    return u.QuadPart;
+}
+
+uint64_t file_write_win32_ticks(const fs::path& p) {
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    ULARGE_INTEGER u = {};
+    u.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+    u.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+    return u.QuadPart;
+}
+
+std::string read_head_text(const fs::path& p, size_t max_bytes = 4096) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return {};
+    std::string out(max_bytes, '\0');
+    f.read(out.data(), static_cast<std::streamsize>(max_bytes));
+    out.resize(static_cast<size_t>(f.gcount()));
+    return out;
+}
+
 bool starts_with_ci(const std::string& s, const std::string& prefix) {
     if (s.size() < prefix.size()) return false;
     return _strnicmp(s.c_str(), prefix.c_str(), prefix.size()) == 0;
@@ -134,6 +161,35 @@ fs::path find_newest_matching_file(
     }
     if (out_mtime) *out_mtime = (best_t > 0) ? best_t : 0;
     return best;
+}
+
+fs::path find_newest_matching_file_containing(
+    const fs::path& dir,
+    const std::string& prefix,
+    const std::string& suffix,
+    const std::string& needle,
+    size_t max_head_bytes = 4096
+) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return {};
+    std::vector<std::pair<int64_t, fs::path>> candidates;
+    for (const auto& ent : fs::directory_iterator(dir, ec)) {
+        if (!ent.is_regular_file(ec)) continue;
+        std::string name = ent.path().filename().u8string();
+        if (!prefix.empty() && !starts_with_ci(name, prefix)) continue;
+        if (!suffix.empty() && !ends_with_ci(name, suffix)) continue;
+        int64_t t = ent.last_write_time(ec).time_since_epoch().count();
+        if (!ec) candidates.emplace_back(t, ent.path());
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+        return a.first > b.first;
+    });
+    std::string needle_low = to_lower_ascii(needle);
+    for (const auto& [_, p] : candidates) {
+        std::string head = to_lower_ascii(read_head_text(p, max_head_bytes));
+        if (head.find(needle_low) != std::string::npos) return p;
+    }
+    return {};
 }
 
 std::string read_tail_text(const fs::path& p, size_t max_bytes = kMaxTextLogBytes) {
@@ -438,11 +494,13 @@ DetectedIncident detect_session_incident(const fs::path& game_dir, const Session
     fs::path bridge_p = find_newest_matching_file(game_dir / "gtmf_coop" / "logs", "bridge_", ".log", &bridge_t);
 
     std::error_code ec;
-    if (mini_t > 0 && mini_t >= hang_t) {
+    bool mini_fresh = (mini_t > 0 && mini_t > baseline.minidump_mtime);
+    bool hang_fresh = (hang_t > 0 && hang_t > baseline.hang_dump_mtime);
+    if (mini_fresh && (!hang_fresh || mini_t >= hang_t)) {
         inc.has_minidump = true;
         inc.minidump_name = "minidump.dmp";
         inc.minidump_size = fs::file_size(game_dir / "out" / "minidump.dmp", ec);
-    } else if (hang_t > 0) {
+    } else if (hang_fresh) {
         inc.has_minidump = true;
         inc.minidump_name = "hang_minidump.dmp";
         inc.minidump_size = fs::file_size(game_dir / "out" / "hang_minidump.dmp", ec);
@@ -526,20 +584,77 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
         staged.push_back(std::move(e));
     };
 
+    // Locate Co-op battle log (mode=TACGAME) first so menu-only logs don't shadow battle logs,
+    // and use its creation time to filter out stale crash_info.txt from earlier sessions.
+    fs::path tacgame_mod_log = find_newest_matching_file_containing(
+        game_dir / "gtmf_coop" / "logs", "mod_", ".log", "mode=TACGAME", 4096
+    );
+    fs::path newest_mod_log = find_newest_matching_file(game_dir / "gtmf_coop" / "logs", "mod_", ".log");
+    uint64_t tacgame_creation_w = !tacgame_mod_log.empty() ? file_creation_ticks(tacgame_mod_log) : 0;
+
+    fs::path crash_info_path = game_dir / "out" / "crash_info.txt";
+    fs::path crash_dmp = game_dir / "out" / "minidump.dmp";
+    fs::path hang_dmp = game_dir / "out" / "hang_minidump.dmp";
+    int64_t crash_info_t = file_mtime_ticks(crash_info_path);
+    int64_t crash_dmp_t = file_mtime_ticks(crash_dmp);
+    int64_t hang_dmp_t = file_mtime_ticks(hang_dmp);
+
+    bool is_crash_info_fresh = false;
+    if (crash_info_t > 0) {
+        if (req.has_session_baseline) {
+            is_crash_info_fresh = (crash_info_t > req.session_baseline.crash_info_mtime);
+        } else {
+            uint64_t crash_w = file_write_win32_ticks(crash_info_path);
+            uint64_t hang_w = file_write_win32_ticks(hang_dmp);
+            uint64_t common_w = file_write_win32_ticks(game_dir / "out" / "common_engine.log");
+            is_crash_info_fresh = true;
+            if (tacgame_creation_w > 0 && crash_w > 0 && crash_w < tacgame_creation_w) {
+                is_crash_info_fresh = false;
+            }
+            if (kind == "hang" && hang_w > 0 && crash_w > 0 && hang_w > crash_w + 50000000ull) {
+                is_crash_info_fresh = false;
+            }
+            if (common_w > 0 && crash_w > 0 && common_w > crash_w + 3000000000ull) {
+                is_crash_info_fresh = false;
+            }
+        }
+    }
+
     // Never include out/sysinfo.log (contains username, computer name, and full running process list).
-    add_text_file(game_dir / "out" / "crash_info.txt", "game/crash_info.txt", "Game Crash", "Crash exception & module offset");
+    if (is_crash_info_fresh) {
+        add_text_file(crash_info_path, "game/crash_info.txt", "Game Crash", "Crash exception & module offset");
+    }
     add_text_file(game_dir / "out" / "render_info.log", "game/render_info.log", "Game Info", "GPU / D3D11 adapter info");
     add_text_file(game_dir / "out" / "audio_info.log", "game/audio_info.log", "Game Info", "Audio device info");
     add_text_file(game_dir / "out" / "common_engine.log", "game/common_engine.log", "Game Log", "Latest engine log");
-    if (auto p = find_newest_matching_file(game_dir / "out", "common_engine_crash_", ".log"); !p.empty()) {
-        add_text_file(p, "game/common_engine_crash_latest.log", "Game Crash", "Latest engine crash log");
+    {
+        int64_t eng_crash_t = 0;
+        fs::path eng_crash_p = find_newest_matching_file(game_dir / "out", "common_engine_crash_", ".log", &eng_crash_t);
+        if (!eng_crash_p.empty()) {
+            bool eng_crash_fresh = true;
+            if (req.has_session_baseline && !is_crash_info_fresh &&
+                req.session_baseline.crash_info_mtime > 0 && eng_crash_t <= req.session_baseline.crash_info_mtime) {
+                eng_crash_fresh = false;
+            } else if (!req.has_session_baseline && tacgame_creation_w > 0) {
+                uint64_t ew = file_write_win32_ticks(eng_crash_p);
+                if (ew > 0 && ew < tacgame_creation_w) eng_crash_fresh = false;
+            }
+            if (eng_crash_fresh) {
+                add_text_file(eng_crash_p, "game/common_engine_crash_latest.log", "Game Crash", "Latest engine crash log");
+            }
+        }
     }
 
     if (auto p = find_newest_matching_file(game_dir / "gtmf_coop" / "logs", "desync_report_", ".txt"); !p.empty()) {
         add_text_file(p, "coop/desync_report.txt", "Co-op", "Co-op desync diagnostic report");
     }
-    if (auto p = find_newest_matching_file(game_dir / "gtmf_coop" / "logs", "mod_", ".log"); !p.empty()) {
-        add_text_file(p, "coop/mod_latest.log", "Co-op", "Latest Co-op mod DLL log");
+    if (!tacgame_mod_log.empty()) {
+        add_text_file(tacgame_mod_log, "coop/mod_latest.log", "Co-op", "Latest Co-op battle log (mode=TACGAME)");
+        if (!newest_mod_log.empty() && newest_mod_log != tacgame_mod_log) {
+            add_text_file(newest_mod_log, "coop/mod_menu_latest.log", "Co-op", "Latest Co-op menu log");
+        }
+    } else if (!newest_mod_log.empty()) {
+        add_text_file(newest_mod_log, "coop/mod_latest.log", "Co-op", "Latest Co-op mod DLL log");
     }
     if (auto p = find_newest_matching_file(game_dir / "gtmf_coop" / "logs", "bridge_", ".log"); !p.empty()) {
         add_text_file(p, "coop/bridge_latest.log", "Co-op", "Latest Co-op network bridge log");
@@ -582,14 +697,24 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
     }
     if (out.headline.size() > 300) out.headline.resize(300);
 
-    // Optional minidump
+    // Optional minidump (prefer fresh / session-matching dump)
     std::error_code ec;
     fs::path dump_path;
-    fs::path crash_dmp = game_dir / "out" / "minidump.dmp";
-    fs::path hang_dmp = game_dir / "out" / "hang_minidump.dmp";
-    if (kind == "hang" && fs::is_regular_file(hang_dmp, ec)) dump_path = hang_dmp;
-    else if (fs::is_regular_file(crash_dmp, ec)) dump_path = crash_dmp;
-    else if (fs::is_regular_file(hang_dmp, ec)) dump_path = hang_dmp;
+    if (req.has_session_baseline) {
+        bool crash_dmp_fresh = (crash_dmp_t > 0 && crash_dmp_t > req.session_baseline.minidump_mtime);
+        bool hang_dmp_fresh = (hang_dmp_t > 0 && hang_dmp_t > req.session_baseline.hang_dump_mtime);
+        if (kind == "hang" && hang_dmp_fresh) dump_path = hang_dmp;
+        else if (crash_dmp_fresh && (!hang_dmp_fresh || crash_dmp_t >= hang_dmp_t)) dump_path = crash_dmp;
+        else if (hang_dmp_fresh) dump_path = hang_dmp;
+    } else {
+        bool crash_dmp_ok = (crash_dmp_t > 0) &&
+            (tacgame_creation_w == 0 || file_write_win32_ticks(crash_dmp) >= tacgame_creation_w);
+        bool hang_dmp_ok = (hang_dmp_t > 0) &&
+            (tacgame_creation_w == 0 || file_write_win32_ticks(hang_dmp) >= tacgame_creation_w);
+        if (kind == "hang" && hang_dmp_ok) dump_path = hang_dmp;
+        else if (crash_dmp_ok && (!hang_dmp_ok || crash_dmp_t >= hang_dmp_t)) dump_path = crash_dmp;
+        else if (hang_dmp_ok) dump_path = hang_dmp;
+    }
 
     if (!dump_path.empty()) {
         out.minidump_available = true;

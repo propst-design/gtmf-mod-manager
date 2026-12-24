@@ -559,7 +559,7 @@
     <div class="footer-right">
       <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.7.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.7.1</button>
     </div>
   </footer>
 </div>
@@ -781,7 +781,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.7.0",
+  app_version: "1.7.1",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -968,7 +968,7 @@ function render() {
   sel.disabled = busy || state.presets.length === 0;
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.7.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.7.1");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);

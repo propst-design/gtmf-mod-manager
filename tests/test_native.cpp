@@ -911,6 +911,87 @@ int main() {
         CHECK(mz_zip_reader_locate_file(&zr2, "game/minidump.dmp", nullptr, 0) >= 0);
         mz_zip_reader_end(&zr2);
 
+        // 2. Battle log (mode=TACGAME) vs newer menu log (mode=OPGAME) + stale crash_info.txt filtering
+        TempWorkspace ws2;
+        fs::path gd2 = ws2.root / "game2";
+        write_text(gd2 / "out/crash_info.txt", "stale crash from yesterday\n");
+        write_bytes(gd2 / "out/minidump.dmp", {'O', 'L', 'D', 0});
+        Sleep(30);
+
+        // Baseline captured before new session
+        auto base2 = crash::capture_session_baseline(gd2);
+        Sleep(30);
+
+        // New battle writes mode=TACGAME log + hang_minidump.dmp, then a newer menu process writes mode=OPGAME log
+        write_text(gd2 / "gtmf_coop/logs/mod_slot0_pid100.log",
+                   "[10:00:00.000] [INFO ] Loaded modules: -> mode=TACGAME\n[10:05:00.000] battle tick\n");
+        write_bytes(gd2 / "out/hang_minidump.dmp", {'H', 'A', 'N', 'G', 1});
+        Sleep(30);
+        write_text(gd2 / "gtmf_coop/logs/mod_slot0_pid200.log",
+                   "[10:06:00.000] [INFO ] Loaded modules: -> mode=OPGAME\n[10:06:01.000] menu\n");
+
+        auto inc_hang = crash::detect_session_incident(gd2, base2);
+        CHECK(inc_hang.detected && inc_hang.kind == "hang");
+        CHECK(inc_hang.has_minidump && inc_hang.minidump_name == "hang_minidump.dmp");
+
+        // With live session baseline: stale crash_info.txt must be skipped; coop/mod_latest.log must be mode=TACGAME!
+        crash::ReportRequest req_hang;
+        req_hang.kind = "hang";
+        req_hang.coop_role = "client";
+        req_hang.include_minidump = true;
+        req_hang.has_session_baseline = true;
+        req_hang.session_baseline = base2;
+        auto rep_hang = crash::build_crash_report(gd2, req_hang);
+        CHECK(rep_hang.headline.find("stale crash") == std::string::npos);
+        CHECK(rep_hang.minidump_available && rep_hang.minidump_name == "hang_minidump.dmp");
+
+        mz_zip_archive zr3 = {};
+        CHECK(mz_zip_reader_init_mem(&zr3, rep_hang.zip_bytes.data(), rep_hang.zip_bytes.size(), 0) == MZ_TRUE);
+        CHECK(mz_zip_reader_locate_file(&zr3, "game/crash_info.txt", nullptr, 0) < 0);
+        CHECK(mz_zip_reader_locate_file(&zr3, "game/hang_minidump.dmp", nullptr, 0) >= 0);
+        int mod_idx = mz_zip_reader_locate_file(&zr3, "coop/mod_latest.log", nullptr, 0);
+        int menu_idx = mz_zip_reader_locate_file(&zr3, "coop/mod_menu_latest.log", nullptr, 0);
+        CHECK(mod_idx >= 0 && menu_idx >= 0);
+        {
+            size_t sz = 0;
+            void* p = mz_zip_reader_extract_to_heap(&zr3, mod_idx, &sz, 0);
+            std::string txt(static_cast<const char*>(p), sz);
+            mz_free(p);
+            CHECK(txt.find("mode=TACGAME") != std::string::npos);
+            CHECK(txt.find("mode=OPGAME") == std::string::npos);
+        }
+        {
+            size_t sz = 0;
+            void* p = mz_zip_reader_extract_to_heap(&zr3, menu_idx, &sz, 0);
+            std::string txt(static_cast<const char*>(p), sz);
+            mz_free(p);
+            CHECK(txt.find("mode=OPGAME") != std::string::npos);
+        }
+        mz_zip_reader_end(&zr3);
+
+        // Without session baseline (GTMFMM opened after game closed): crash_info.txt older than TACGAME creation is also skipped
+        crash::ReportRequest req_post = req_hang;
+        req_post.has_session_baseline = false;
+        auto rep_post = crash::build_crash_report(gd2, req_post);
+        mz_zip_archive zr4 = {};
+        CHECK(mz_zip_reader_init_mem(&zr4, rep_post.zip_bytes.data(), rep_post.zip_bytes.size(), 0) == MZ_TRUE);
+        CHECK(mz_zip_reader_locate_file(&zr4, "game/crash_info.txt", nullptr, 0) < 0);
+        mz_zip_reader_end(&zr4);
+
+        // When crash_info.txt IS updated in the current session, it IS included and populates headline
+        Sleep(30);
+        write_text(gd2 / "out/crash_info.txt", "crash: fresh session access violation\n");
+        crash::ReportRequest req_fresh;
+        req_fresh.kind = "crash";
+        req_fresh.has_session_baseline = true;
+        req_fresh.session_baseline = base2;
+        auto rep_fresh = crash::build_crash_report(gd2, req_fresh);
+        CHECK(rep_fresh.headline.find("fresh session access violation") != std::string::npos);
+        mz_zip_archive zr5 = {};
+        CHECK(mz_zip_reader_init_mem(&zr5, rep_fresh.zip_bytes.data(), rep_fresh.zip_bytes.size(), 0) == MZ_TRUE);
+        CHECK(mz_zip_reader_locate_file(&zr5, "game/crash_info.txt", nullptr, 0) >= 0);
+        mz_zip_reader_end(&zr5);
+
         std::cout << "  [PASS] Privacy scrubber, post-session crash/desync detection, and diagnostic bundle builder\n";
     }
 

@@ -55,6 +55,8 @@ struct ReportRequest {
     bool auto_merge_enabled = true;
     std::vector<std::string> merged_tables;
     bool plugin_loader_active = false;
+    bool has_session_baseline = false;
+    SessionBaseline session_baseline;
 };
 
 struct BuiltReport {
