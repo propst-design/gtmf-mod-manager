@@ -404,6 +404,71 @@
   }
   .modal input:focus { border-color: var(--on-border); }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+
+  /* Crash & Co-op Bug Reporting */
+  .banner.crash {
+    background: #33191b; border-color: #7a3439;
+  }
+  .banner.crash .banner-text { color: #ffb3b3; }
+  .crash-privacy-box {
+    background: #121a21; border: 1px solid #284257; border-radius: 5px;
+    padding: 11px 13px; margin-bottom: 12px; font-size: 12px; line-height: 1.5; color: #c9d8e6;
+  }
+  .crash-privacy-box h4 {
+    margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.4px; color: #8fd0ff;
+  }
+  .crash-privacy-box ul {
+    margin: 4px 0 6px 18px; padding: 0;
+  }
+  .crash-privacy-box li { margin-bottom: 3px; }
+  .crash-form-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;
+  }
+  .crash-field label {
+    display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+    color: var(--muted); margin-bottom: 4px;
+  }
+  .crash-field select,
+  .crash-textarea {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--btn-border); border-radius: 4px;
+    padding: 7px 9px; font-family: inherit; font-size: 12.5px; outline: none;
+  }
+  .crash-textarea {
+    min-height: 64px; max-height: 140px; resize: vertical; user-select: text;
+  }
+  .crash-field select:focus,
+  .crash-textarea:focus { border-color: var(--on-border); }
+  .crash-check-row {
+    display: flex; align-items: flex-start; gap: 8px;
+    font-size: 12px; color: var(--text); line-height: 1.45; cursor: pointer;
+    margin: 8px 0;
+  }
+  .crash-check-row input[type="checkbox"] {
+    width: auto; margin: 3px 0 0; cursor: pointer; accent-color: var(--primary-bg);
+  }
+  .crash-files-list {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+    max-height: 150px; overflow-y: auto; padding: 4px 8px; margin-top: 6px;
+  }
+  .crash-file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 2px; border-bottom: 1px solid #1f252b; font-size: 11.5px;
+  }
+  .crash-file-row:last-child { border-bottom: none; }
+  .crash-file-name {
+    font-family: Consolas, monospace; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .crash-file-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--muted); }
+  .crash-result-box {
+    background: var(--on-bg); border: 1px solid var(--on-border); color: var(--on-fg);
+    border-radius: 5px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; line-height: 1.45;
+  }
+  .crash-result-box.error {
+    background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg);
+  }
+  .crash-result-box.hidden { display: none; }
 </style>
 </head>
 <body>
@@ -443,6 +508,7 @@
       </select>
       <button class="btn sm" id="btnSavePreset" title="Save current enabled mods as a preset">Save Preset</button>
       <button class="btn sm" id="btnVanilla" title="Disable all mods and restore clean vanilla paths.cfgpack">Vanilla</button>
+      <button class="btn sm" id="btnReportBug" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
       <button class="btn sm" id="btnSettings" title="Configure game &amp; mod storage folders">Settings</button>
     </div>
   </div>
@@ -460,6 +526,15 @@
   <div class="banner hidden" id="unmanagedBanner">
     <div class="banner-text" id="unmanagedText"></div>
     <button class="btn warn sm" id="btnAdoptAll">Track Installed</button>
+  </div>
+
+  <!-- Post-Session Crash / Co-op Desync Alert Banner -->
+  <div class="banner hidden" id="incidentBanner">
+    <div class="banner-text" id="incidentText"></div>
+    <div class="banner-actions">
+      <button class="btn sm" id="btnDismissIncident">Dismiss</button>
+      <button class="btn warn sm" id="btnReviewIncident">Review &amp; Send Report</button>
+    </div>
   </div>
 
   <!-- List Header -->
@@ -572,12 +647,97 @@
           Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
         </div>
       </div>
+
+      <div class="settings-section">
+        <div class="settings-label">
+          <span>CRASH &amp; CO-OP BUG REPORTING (OPT-IN)</span>
+          <span id="setCrashOptInStatus" style="font-family:Consolas,monospace;color:var(--dim)">Ask First</span>
+        </div>
+        <div class="settings-hint">
+          Optional diagnostic reporting for game crashes and Co-op desyncs. Nothing is ever sent automatically or in the background; Windows usernames, computer names, IPs, Steam IDs, and running process lists are stripped before any file leaves your PC.
+        </div>
+        <div class="settings-btns">
+          <button class="btn sm" id="btnToggleCrashOptIn">Opt-In Consent: OFF</button>
+          <button class="btn sm" id="btnToggleCrashAlerts">Post-Game Alerts: ON</button>
+        </div>
+      </div>
     </div>
 
     <div class="modal-actions">
       <button class="btn primary" id="btnSettingsClose">Done</button>
     </div>
     <div class="modal-resize-handle" data-resize-target="settingsModal" title="Drag to resize (double-click to reset)"></div>
+  </div>
+</div>
+
+<!-- Crash & Co-op Bug Report Modal -->
+<div class="modal-backdrop" id="crashBackdrop">
+  <div class="modal wide" id="crashModal">
+    <h3>Report Crash / Co-op Desync (Opt-In)</h3>
+    <p style="margin-bottom:10px">Nothing is ever sent in the background. Review the exact files below before sending or saving locally.</p>
+
+    <div class="modal-scroll">
+      <div class="crash-privacy-box">
+        <h4>WHAT IS SENT &amp; PRIVACY PROTECTION</h4>
+        <ul>
+          <li><b>Included:</b> Scrubbed game crash/engine logs, Co-op mod/bridge/desync logs, your enabled mod list &amp; versions, Windows version, and your optional note.</li>
+          <li><b>Never included:</b> Windows username, computer name, IP addresses, email addresses, Steam ID, save files, or running process lists (<code>sysinfo.log</code> is excluded).</li>
+          <li><b>Where it goes:</b> Sent directly to the mod author's private Discord channel solely to diagnose and fix bugs. You receive an anonymous Report ID to reference or request deletion.</li>
+        </ul>
+      </div>
+
+      <div class="crash-result-box hidden" id="crashResultBox"></div>
+
+      <div class="crash-form-grid">
+        <div class="crash-field">
+          <label for="crashKindSelect">ISSUE TYPE</label>
+          <select id="crashKindSelect">
+            <option value="crash">Game Crash</option>
+            <option value="hang">Game Freeze / Hang</option>
+            <option value="coop_desync">Co-op Desync</option>
+            <option value="bug">Other Bug / Issue</option>
+          </select>
+        </div>
+        <div class="crash-field">
+          <label for="crashCoopRoleSelect">CO-OP ROLE</label>
+          <select id="crashCoopRoleSelect">
+            <option value="singleplayer">Single-Player / Not in Co-op</option>
+            <option value="host">Co-op Host</option>
+            <option value="client">Co-op Client</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="crash-field" style="margin-bottom:8px">
+        <label for="crashUserNote">WHAT HAPPENED? (OPTIONAL — DO NOT INCLUDE PERSONAL INFO)</label>
+        <textarea class="crash-textarea" id="crashUserNote" maxlength="1500" placeholder="e.g. Crashed when zooming in with binoculars on turn 1200 in Co-op..."></textarea>
+      </div>
+
+      <label class="crash-check-row" id="crashMinidumpRow" style="display:none">
+        <input type="checkbox" id="crashIncludeDump">
+        <span id="crashMinidumpLabel">Include binary crash minidump (optional — binary memory dumps cannot be text-scrubbed)</span>
+      </label>
+
+      <div class="settings-section" style="margin-bottom:10px;padding:10px 12px">
+        <div class="settings-label" style="margin-bottom:2px">
+          <span>FILES INCLUDED IN THIS REPORT</span>
+          <span id="crashBundleSummary" style="font-family:Consolas,monospace;color:var(--dim)">Loading...</span>
+        </div>
+        <div class="crash-files-list" id="crashFilesList"></div>
+      </div>
+
+      <label class="crash-check-row" id="crashConsentRow">
+        <input type="checkbox" id="crashConsentCheck">
+        <span>I understand what is included and opt in to send this privacy-scrubbed diagnostic bundle to the mod author for bug fixing.</span>
+      </label>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn" id="btnCrashSaveZip" title="Save the privacy-scrubbed .zip bundle to your PC without uploading">Save .zip Locally</button>
+      <button class="btn primary" id="btnCrashSend">Send Report</button>
+      <button class="btn" id="btnCrashClose">Close</button>
+    </div>
+    <div class="modal-resize-handle" data-resize-target="crashModal" title="Drag to resize (double-click to reset)"></div>
   </div>
 </div>
 
@@ -617,6 +777,7 @@ let state = {
   presets: [],
   catalog: { loading: false, installing: false, installing_repo: "", batch_updating: false, batch_current: 0, batch_total: 0, entries: [] },
   update: { available: false, tag_name: "", html_url: "", applying: false },
+  crash_reporting: { opt_in: false, alerts_enabled: true, endpoint_configured: false, uploading: false, last_report_id: "", incident: { detected: false } },
 };
 
 function formatBytes(b) {
@@ -766,6 +927,32 @@ function render() {
     plStat.textContent = "Standby (auto-deploys when needed)";
     plStat.style.color = "var(--dim)";
   }
+
+  const cr = state.crash_reporting || { opt_in: false, alerts_enabled: true, endpoint_configured: false, uploading: false, incident: { detected: false } };
+  const optBtn = document.getElementById("btnToggleCrashOptIn");
+  const optStat = document.getElementById("setCrashOptInStatus");
+  optBtn.textContent = cr.opt_in ? "Opt-In Consent: ON" : "Opt-In Consent: OFF";
+  optBtn.className = cr.opt_in ? "btn primary sm" : "btn sm";
+  optStat.textContent = cr.opt_in ? "Opted In" : "Ask First";
+  optStat.style.color = cr.opt_in ? "var(--on-fg)" : "var(--dim)";
+
+  const alBtn = document.getElementById("btnToggleCrashAlerts");
+  alBtn.textContent = cr.alerts_enabled !== false ? "Post-Game Alerts: ON" : "Post-Game Alerts: OFF";
+  alBtn.className = cr.alerts_enabled !== false ? "btn primary sm" : "btn sm";
+
+  const ibanner = document.getElementById("incidentBanner");
+  const inc = cr.incident || {};
+  if (inc.detected) {
+    ibanner.className = "banner " + (inc.kind === "coop_desync" ? "" : "crash");
+    const prefix = inc.title || "Issue Detected";
+    const detail = inc.headline ? ` — ${inc.headline}` : "";
+    document.getElementById("incidentText").textContent = `${prefix}${detail}`;
+    ibanner.classList.remove("hidden");
+  } else {
+    ibanner.classList.add("hidden");
+  }
+  document.getElementById("btnReportBug").disabled = !state.game_dir;
+  syncCrashModalControls();
   const ubanner = document.getElementById("updateBanner");
   const ubtn = document.getElementById("btnApplyUpdate");
   if (state.update && state.update.available) {
@@ -1048,6 +1235,128 @@ document.getElementById("btnSetResetStore").onclick = () => post({ cmd: "reset_s
 document.getElementById("btnToggleAutoMerge").onclick = () => {
   post({ cmd: "set_auto_merge", enabled: state.auto_merge_enabled === false });
 };
+document.getElementById("btnToggleCrashOptIn").onclick = () => {
+  const cr = state.crash_reporting || {};
+  post({ cmd: "set_crash_opt_in", enabled: !cr.opt_in });
+};
+document.getElementById("btnToggleCrashAlerts").onclick = () => {
+  const cr = state.crash_reporting || {};
+  post({ cmd: "set_crash_alerts", enabled: cr.alerts_enabled === false });
+};
+document.getElementById("btnDismissIncident").onclick = () => post({ cmd: "dismiss_incident" });
+
+function getCrashFormPayload() {
+  return {
+    kind: document.getElementById("crashKindSelect").value,
+    coop_role: document.getElementById("crashCoopRoleSelect").value,
+    user_note: document.getElementById("crashUserNote").value,
+    include_minidump: document.getElementById("crashIncludeDump").checked,
+    consent_given: document.getElementById("crashConsentCheck").checked,
+  };
+}
+
+function requestCrashPreview() {
+  if (!state.game_dir) return;
+  const p = getCrashFormPayload();
+  post({ cmd: "preview_crash_report", kind: p.kind, coop_role: p.coop_role, user_note: p.user_note, include_minidump: p.include_minidump });
+}
+
+function syncCrashModalControls() {
+  const cr = state.crash_reporting || { opt_in: false, endpoint_configured: false, uploading: false };
+  const consentRow = document.getElementById("crashConsentRow");
+  const consentBox = document.getElementById("crashConsentCheck");
+  consentRow.style.display = cr.opt_in ? "none" : "flex";
+  const hasConsent = cr.opt_in || consentBox.checked;
+  const sendBtn = document.getElementById("btnCrashSend");
+  const saveBtn = document.getElementById("btnCrashSaveZip");
+  saveBtn.disabled = !state.game_dir || !!cr.uploading;
+  if (!cr.endpoint_configured) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Send Unavailable";
+    sendBtn.title = "Crash report server is not configured yet — use Save .zip Locally.";
+  } else if (cr.uploading) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Sending...";
+    sendBtn.title = "Uploading privacy-scrubbed diagnostic bundle...";
+  } else {
+    sendBtn.disabled = !state.game_dir || !hasConsent;
+    sendBtn.textContent = "Send Report";
+    sendBtn.title = hasConsent ? "Send privacy-scrubbed report" : "Check the opt-in consent box above to send";
+  }
+}
+
+function openCrashModal(prefillIncident) {
+  const cr = state.crash_reporting || {};
+  const inc = (prefillIncident && cr.incident && cr.incident.detected) ? cr.incident : {};
+  const kindSel = document.getElementById("crashKindSelect");
+  const roleSel = document.getElementById("crashCoopRoleSelect");
+  const coopEnabled = (state.mods || []).some((m) => m.id === "gtmf_coop" && m.enabled);
+
+  kindSel.value = inc.kind || "bug";
+  if (inc.detected_coop_role) roleSel.value = inc.detected_coop_role;
+  else if (inc.kind === "coop_desync" || coopEnabled) roleSel.value = "host";
+  else roleSel.value = "singleplayer";
+
+  document.getElementById("crashIncludeDump").checked = false;
+  document.getElementById("crashConsentCheck").checked = !!cr.opt_in;
+  const rbox = document.getElementById("crashResultBox");
+  rbox.className = "crash-result-box hidden";
+  rbox.textContent = "";
+
+  syncCrashModalControls();
+  document.getElementById("crashBackdrop").classList.add("active");
+  requestCrashPreview();
+}
+
+function renderCrashPreview(data) {
+  const dumpRow = document.getElementById("crashMinidumpRow");
+  const dumpLbl = document.getElementById("crashMinidumpLabel");
+  if (data.minidump_available) {
+    dumpRow.style.display = "flex";
+    dumpLbl.textContent = `Include binary ${data.minidump_name} (${formatBytes(data.minidump_size)}) — optional; binary dumps cannot be text-scrubbed`;
+  } else {
+    dumpRow.style.display = "none";
+  }
+
+  const files = data.files || [];
+  let summary = `${files.length} file(s) • ${formatBytes(data.zip_bytes_size || 0)} zipped`;
+  if (data.minidump_omitted_for_size) summary += " (minidump omitted: >6 MB)";
+  document.getElementById("crashBundleSummary").textContent = summary;
+
+  const list = document.getElementById("crashFilesList");
+  if (files.length === 0) {
+    list.innerHTML = `<div style="padding:8px;color:var(--muted);font-size:11.5px">No log files found yet. Only summary.json will be included.</div>`;
+    return;
+  }
+  list.innerHTML = files.map((f) => {
+    const badge = f.is_binary_dump
+      ? `<span class="badge warn">BINARY DUMP</span>`
+      : `<span class="badge conflict-win">SCRUBBED</span>`;
+    return `
+      <div class="crash-file-row" title="${escapeHtml(f.description || "")}">
+        <span class="crash-file-name">${escapeHtml(f.archive_path)}</span>
+        <span class="crash-file-meta">${badge}<span>${formatBytes(f.size_bytes)}</span></span>
+      </div>`;
+  }).join("");
+}
+
+document.getElementById("btnReportBug").onclick = () => openCrashModal(true);
+document.getElementById("btnReviewIncident").onclick = () => openCrashModal(true);
+document.getElementById("btnCrashClose").onclick = () => document.getElementById("crashBackdrop").classList.remove("active");
+document.getElementById("crashBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "crashBackdrop") document.getElementById("crashBackdrop").classList.remove("active");
+});
+document.getElementById("crashKindSelect").addEventListener("change", requestCrashPreview);
+document.getElementById("crashIncludeDump").addEventListener("change", requestCrashPreview);
+document.getElementById("crashConsentCheck").addEventListener("change", syncCrashModalControls);
+document.getElementById("btnCrashSaveZip").onclick = () => {
+  const p = getCrashFormPayload();
+  post({ cmd: "save_crash_bundle", kind: p.kind, coop_role: p.coop_role, user_note: p.user_note, include_minidump: p.include_minidump });
+};
+document.getElementById("btnCrashSend").onclick = () => {
+  const p = getCrashFormPayload();
+  post({ cmd: "send_crash_report", ...p });
+};
 document.getElementById("btnAdoptAll").onclick = () => post({ cmd: "adopt_all" });
 document.getElementById("btnApplyUpdate").onclick = () => post({ cmd: "apply_update" });
 document.getElementById("btnReleaseNotes").onclick = () => post({ cmd: "open_release_notes" });
@@ -1154,6 +1463,8 @@ window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (document.getElementById("modalBackdrop").classList.contains("active")) {
     closeModal();
+  } else if (document.getElementById("crashBackdrop").classList.contains("active")) {
+    document.getElementById("crashBackdrop").classList.remove("active");
   } else if (document.getElementById("settingsBackdrop").classList.contains("active")) {
     document.getElementById("settingsBackdrop").classList.remove("active");
   } else if (document.getElementById("catalogBackdrop").classList.contains("active")) {
@@ -1196,6 +1507,18 @@ if (window.chrome && window.chrome.webview) {
     if (msg.type === "state") {
       state = msg.data;
       render();
+    } else if (msg.type === "crash_preview" && msg.data) {
+      renderCrashPreview(msg.data);
+    } else if (msg.type === "crash_upload_result" && msg.data) {
+      const box = document.getElementById("crashResultBox");
+      if (msg.data.ok) {
+        box.className = "crash-result-box";
+        box.innerHTML = `<b>Report sent!</b> Your anonymous Report ID is <code>${escapeHtml(msg.data.report_id)}</code>. Save this ID if you ever want to reference this bug or request deletion.`;
+        document.getElementById("crashUserNote").value = "";
+      } else {
+        box.className = "crash-result-box error";
+        box.textContent = msg.data.error || "Could not send report. You can still use 'Save .zip Locally'.";
+      }
     }
     if (msg.status) {
       setStatus(msg.status, msg.status_kind || "info");

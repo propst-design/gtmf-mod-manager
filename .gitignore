@@ -1,6 +1,9 @@
 build/
 third_party/
 data_store/
+.wrangler/
+crash_worker/node_modules/
+crash_worker/.dev.vars
 *.obj
 *.res
 *.pdb

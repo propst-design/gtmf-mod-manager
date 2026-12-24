@@ -9,6 +9,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include "../core/crash_reporter.h"
 #include "../core/mod_manager.h"
 #include "../core/process_guard.h"
 #include "../core/steam_detect.h"
@@ -39,6 +40,7 @@ constexpr UINT kMsgUpdateStatus       = WM_APP + 2;
 constexpr UINT kMsgUpdateDone         = WM_APP + 3;
 constexpr UINT kMsgCatalogLoaded      = WM_APP + 4;
 constexpr UINT kMsgCatalogInstallDone = WM_APP + 5;
+constexpr UINT kMsgCrashUploadDone    = WM_APP + 6;
 
 // Minimal zero-dependency COM callback wrapper for WebView2 handlers
 template <typename Interface, typename Fn>
@@ -240,6 +242,32 @@ std::vector<std::wstring> pick_archives_dialog(HWND owner) {
     }
     dlg->Release();
     return results;
+}
+
+std::wstring save_zip_dialog(HWND owner, const std::wstring& default_name) {
+    IFileSaveDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+    COMDLG_FILTERSPEC filters[] = {
+        {L"Diagnostic Bundle (*.zip)", L"*.zip"},
+    };
+    dlg->SetFileTypes(1, filters);
+    dlg->SetDefaultExtension(L"zip");
+    dlg->SetFileName(default_name.c_str());
+    dlg->SetTitle(L"Save Privacy-Scrubbed Diagnostic Bundle");
+    std::wstring result;
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                result = p;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return result;
 }
 
 struct AppHost {
@@ -485,6 +513,71 @@ struct AppHost {
         start_next_batch_update();
     }
 
+    bool crash_reporting_opt_in = false;
+    bool crash_alerts_enabled = true;
+    std::string custom_crash_endpoint;
+    bool game_was_running = false;
+    gtmf::crash::SessionBaseline session_baseline;
+    gtmf::crash::DetectedIncident pending_incident;
+
+    // Async crash report upload state
+    std::mutex crash_mtx;
+    std::atomic<bool> crash_uploading{false};
+    gtmf::crash::UploadResult pending_upload_result;
+    std::string last_report_id;
+
+    std::string effective_crash_endpoint() const {
+        return !custom_crash_endpoint.empty() ? custom_crash_endpoint : std::string(gtmf::kCrashReportEndpoint);
+    }
+
+    gtmf::crash::ReportRequest make_crash_request(const json& req) const {
+        gtmf::crash::ReportRequest r;
+        r.kind = req.value("kind", pending_incident.detected ? pending_incident.kind : "bug");
+        r.coop_role = req.value("coop_role", "");
+        r.user_note = req.value("user_note", "");
+        r.include_minidump = req.value("include_minidump", false);
+        r.app_version = gtmf::kAppVersion;
+        r.game_title = game_title;
+        if (manager) {
+            r.auto_merge_enabled = manager->auto_merge_enabled();
+            r.merged_tables = manager->merged_tables();
+            r.plugin_loader_active = manager->plugin_loader_active();
+            int rank = 0;
+            for (const auto& m : manager->mods()) {
+                int my_rank = 0;
+                if (m.enabled && (m.kind == "addon" || m.kind == "hybrid")) my_rank = ++rank;
+                r.mods.push_back({m.id, m.name, m.kind, !m.installed_tag.empty() ? m.installed_tag : m.version, m.enabled, my_rank});
+            }
+        }
+        return r;
+    }
+
+    void start_crash_upload(const json& req) {
+        if (game_dir.empty()) {
+            push_state("Select your game folder before sending a report.", "warn");
+            return;
+        }
+        std::string endpoint = effective_crash_endpoint();
+        if (endpoint.empty()) {
+            push_state("Crash report server URL is not configured yet. Use 'Save .zip Locally' instead.", "warn");
+            return;
+        }
+        if (crash_uploading.exchange(true)) return;
+        gtmf::crash::ReportRequest r = make_crash_request(req);
+        fs::path gd = game_dir;
+        HWND target = hwnd;
+        push_state("Scrubbing logs & sending report...", "info");
+        std::thread([this, target, gd, r, endpoint]() {
+            auto built = gtmf::crash::build_crash_report(gd, r);
+            auto res = gtmf::crash::upload_crash_report(endpoint, built);
+            {
+                std::lock_guard<std::mutex> lk(crash_mtx);
+                pending_upload_result = std::move(res);
+            }
+            if (target && IsWindow(target)) PostMessageW(target, kMsgCrashUploadDone, 0, 0);
+        }).detach();
+    }
+
     // Async auto-updater state
     std::mutex update_mtx;
     gtmf::updater::ReleaseInfo update_info;
@@ -553,6 +646,9 @@ struct AppHost {
                 std::ifstream f(config_path);
                 json cfg = json::parse(f);
                 saved_game_dir = cfg.value("game_dir", "");
+                crash_reporting_opt_in = cfg.value("crash_reporting_opt_in", false);
+                crash_alerts_enabled = cfg.value("crash_alerts_enabled", true);
+                custom_crash_endpoint = cfg.value("crash_report_endpoint", "");
                 if (cfg.contains("store_dirs") && cfg["store_dirs"].is_object()) {
                     for (auto it = cfg["store_dirs"].begin(); it != cfg["store_dirs"].end(); ++it) {
                         if (it.value().is_string()) {
@@ -598,7 +694,12 @@ struct AppHost {
             json cfg = {
                 {"game_dir", game_dir.u8string()},
                 {"store_dirs", sd},
+                {"crash_reporting_opt_in", crash_reporting_opt_in},
+                {"crash_alerts_enabled", crash_alerts_enabled},
             };
+            if (!custom_crash_endpoint.empty()) {
+                cfg["crash_report_endpoint"] = custom_crash_endpoint;
+            }
             std::ofstream f(config_path, std::ios::trunc);
             f << cfg.dump(2);
         } catch (...) {}
@@ -621,6 +722,8 @@ struct AppHost {
             store = fs::u8path(it->second);
         }
         manager = std::make_unique<gtmf::ModManager>(game_dir, store, nullptr, load_embedded_plugin_loader);
+        session_baseline = gtmf::crash::capture_session_baseline(game_dir);
+        pending_incident = {};
         save_config();
     }
 
@@ -708,6 +811,23 @@ struct AppHost {
                 {"latest_version", uinfo.latest_version},
                 {"html_url", uinfo.html_url},
                 {"applying", update_applying.load()},
+            }},
+            {"crash_reporting", {
+                {"opt_in", crash_reporting_opt_in},
+                {"alerts_enabled", crash_alerts_enabled},
+                {"endpoint_configured", !effective_crash_endpoint().empty()},
+                {"uploading", crash_uploading.load()},
+                {"last_report_id", last_report_id},
+                {"incident", {
+                    {"detected", pending_incident.detected},
+                    {"kind", pending_incident.kind},
+                    {"title", pending_incident.title},
+                    {"headline", pending_incident.headline},
+                    {"detected_coop_role", pending_incident.detected_coop_role},
+                    {"has_minidump", pending_incident.has_minidump},
+                    {"minidump_name", pending_incident.minidump_name},
+                    {"minidump_size", pending_incident.minidump_size},
+                }},
             }},
         };
         if (!manager) return data;
@@ -837,6 +957,98 @@ struct AppHost {
                 if (url.empty()) url = std::string("https://github.com/") + gtmf::kGitHubRepo + "/releases";
                 std::wstring wurl = utf8_to_wide(url);
                 ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            }
+            if (cmd == "set_crash_opt_in") {
+                crash_reporting_opt_in = req.value("enabled", false);
+                save_config();
+                push_state(
+                    crash_reporting_opt_in ? "Opt-in crash & Co-op reporting enabled." : "Crash reporting set to ask before sending.",
+                    "ok"
+                );
+                return;
+            }
+            if (cmd == "set_crash_alerts") {
+                crash_alerts_enabled = req.value("enabled", true);
+                if (!crash_alerts_enabled) pending_incident = {};
+                save_config();
+                push_state(
+                    crash_alerts_enabled ? "Post-session crash & Co-op desync alerts enabled." : "Post-session crash & desync alerts muted.",
+                    "ok"
+                );
+                return;
+            }
+            if (cmd == "dismiss_incident") {
+                pending_incident = {};
+                push_state();
+                return;
+            }
+            if (cmd == "preview_crash_report") {
+                if (game_dir.empty()) return;
+                auto built = gtmf::crash::build_crash_report(game_dir, make_crash_request(req));
+                json files_arr = json::array();
+                for (const auto& f : built.files) {
+                    files_arr.push_back({
+                        {"archive_path", f.archive_path},
+                        {"category", f.category},
+                        {"description", f.description},
+                        {"size_bytes", f.size_bytes},
+                        {"is_binary_dump", f.is_binary_dump},
+                        {"scrubbed", f.scrubbed},
+                    });
+                }
+                json msg = {
+                    {"type", "crash_preview"},
+                    {"data", {
+                        {"files", files_arr},
+                        {"total_bytes", built.total_uncompressed_bytes},
+                        {"zip_bytes_size", built.zip_bytes.size()},
+                        {"minidump_available", built.minidump_available},
+                        {"minidump_name", built.minidump_name},
+                        {"minidump_size", built.minidump_size},
+                        {"minidump_omitted_for_size", built.minidump_omitted_for_size},
+                        {"headline", built.headline},
+                    }},
+                };
+                if (webview) {
+                    std::wstring wjson = utf8_to_wide(msg.dump());
+                    webview->PostWebMessageAsJson(wjson.c_str());
+                }
+                return;
+            }
+            if (cmd == "save_crash_bundle") {
+                if (game_dir.empty()) {
+                    push_state("Select your game folder first.", "warn");
+                    return;
+                }
+                auto built = gtmf::crash::build_crash_report(game_dir, make_crash_request(req));
+                std::wstring def_name = utf8_to_wide("gtmf_report_" + built.report_id + ".zip");
+                auto dst = save_zip_dialog(hwnd, def_name);
+                if (!dst.empty()) {
+                    std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+                    if (!out) {
+                        push_state("Could not write diagnostic .zip to selected path.", "error");
+                        return;
+                    }
+                    out.write(reinterpret_cast<const char*>(built.zip_bytes.data()),
+                              static_cast<std::streamsize>(built.zip_bytes.size()));
+                    out.close();
+                    pending_incident = {};
+                    push_state("Saved privacy-scrubbed diagnostic bundle (" + built.report_id + ").", "ok");
+                }
+                return;
+            }
+            if (cmd == "send_crash_report") {
+                bool consent = req.value("consent_given", false);
+                if (!crash_reporting_opt_in && !consent) {
+                    push_state("Please check the opt-in consent box before sending a report.", "warn");
+                    return;
+                }
+                if (consent && !crash_reporting_opt_in) {
+                    crash_reporting_opt_in = true;
+                    save_config();
+                }
+                start_crash_upload(req);
                 return;
             }
             if (cmd == "open_url") {
@@ -1060,7 +1272,23 @@ struct AppHost {
 
     void poll_game_state() {
         auto running = gtmf::proc::get_running_game_processes();
-        if (running != last_running) {
+        bool is_running = !running.empty();
+        bool changed = (running != last_running);
+
+        if (!game_was_running && is_running && !game_dir.empty()) {
+            session_baseline = gtmf::crash::capture_session_baseline(game_dir);
+            pending_incident = {};
+            changed = true;
+        } else if (game_was_running && !is_running && !game_dir.empty() && crash_alerts_enabled) {
+            auto inc = gtmf::crash::detect_session_incident(game_dir, session_baseline);
+            if (inc.detected) {
+                pending_incident = std::move(inc);
+                changed = true;
+            }
+        }
+        game_was_running = is_running;
+
+        if (changed) {
             last_running = running;
             push_state();
         }
@@ -1213,6 +1441,37 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     } else {
                         g_host->push_state(err_msg.empty() ? "GitHub mod update failed." : err_msg, "error");
                     }
+                }
+            }
+            return 0;
+        case kMsgCrashUploadDone:
+            if (g_host) {
+                gtmf::crash::UploadResult res;
+                {
+                    std::lock_guard<std::mutex> lk(g_host->crash_mtx);
+                    res = std::move(g_host->pending_upload_result);
+                }
+                g_host->crash_uploading.store(false);
+                if (res.ok) {
+                    g_host->pending_incident = {};
+                    g_host->last_report_id = res.report_id;
+                }
+                if (g_host->webview) {
+                    json msg = {
+                        {"type", "crash_upload_result"},
+                        {"data", {
+                            {"ok", res.ok},
+                            {"report_id", res.report_id},
+                            {"error", res.error},
+                        }},
+                    };
+                    std::wstring wjson = utf8_to_wide(msg.dump());
+                    g_host->webview->PostWebMessageAsJson(wjson.c_str());
+                }
+                if (res.ok) {
+                    g_host->push_state("Report sent (" + res.report_id + "). Thank you!", "ok");
+                } else {
+                    g_host->push_state(res.error.empty() ? "Crash report upload failed." : res.error, "error");
                 }
             }
             return 0;

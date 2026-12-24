@@ -1,6 +1,7 @@
 #include "../src/core/azcf.h"
 #include "../src/core/azcf_merge.h"
 #include "../src/core/azp3.h"
+#include "../src/core/crash_reporter.h"
 #include "../src/core/mod_manager.h"
 #include "../src/core/steam_detect.h"
 #include "../src/core/updater.h"
@@ -817,6 +818,99 @@ int main() {
         CHECK(updater::collect_updatable_mods(build_candidates(), catalog).empty());
 
         std::cout << "  [PASS] Update All candidate matching, order, .ini/disabled preservation, and batch flow\n";
+    }
+
+    // Test 11: Privacy scrubber, post-session crash/desync detection, and diagnostic bundle builder
+    {
+        // 1. Privacy scrubber checks
+        std::string dirty =
+            "User name:               wrrr0\n"
+            "Computer name:           DESKTOP-HIL6JRH\n"
+            "Path: C:\\Users\\wrrr0\\Documents\\gtmf_coop\\test.txt\n"
+            "Alt: C:/Users/Alice/Desktop/log.txt\n"
+            "Peer WAN: 203.0.113.42 LAN: 192.168.1.55 Loopback: 127.0.0.1 Any: 0.0.0.0\n"
+            "same Windows C runtime: 10.0.26100.10248 v1.6.0\n"
+            "Email: player.one@example.com Steam: 76561198012345678\n";
+        std::string clean = crash::scrub_diagnostic_text(dirty, "wrrr0");
+        CHECK(clean.find("wrrr0") == std::string::npos);
+        CHECK(clean.find("DESKTOP-HIL6JRH") == std::string::npos);
+        CHECK(clean.find("Alice") == std::string::npos);
+        CHECK(clean.find("203.0.113.42") == std::string::npos);
+        CHECK(clean.find("192.168.1.55") == std::string::npos);
+        CHECK(clean.find("player.one@example.com") == std::string::npos);
+        CHECK(clean.find("76561198012345678") == std::string::npos);
+        CHECK(clean.find("127.0.0.1") != std::string::npos);
+        CHECK(clean.find("0.0.0.0") != std::string::npos);
+        CHECK(clean.find("10.0.26100.10248") != std::string::npos);
+        CHECK(clean.find("v1.6.0") != std::string::npos);
+
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        write_text(gd / "out/crash_info.txt", "old crash\n");
+        write_text(gd / "out/sysinfo.log", "User name: secret\nProcess list:\n1 System\n");
+        write_text(gd / "out/render_info.log", "Render : D3D11\n");
+        write_text(gd / "gtmf_coop.ini", "[coop]\nhost_ip=198.51.100.77\nport=27055\n");
+
+        // Ensure baseline sees no incident when nothing new was written
+        auto base = crash::capture_session_baseline(gd);
+        CHECK(!crash::detect_session_incident(gd, base).detected);
+
+        // Simulate new crash + minidump
+        Sleep(25);
+        write_text(gd / "out/crash_info.txt", "crash: access violation in C:\\Users\\wrrr0\\mod.dll + 0x10\n");
+        write_bytes(gd / "out/minidump.dmp", {'M', 'D', 'M', 'P', 1, 2, 3, 4});
+        auto inc_crash = crash::detect_session_incident(gd, base);
+        CHECK(inc_crash.detected && inc_crash.kind == "crash");
+        CHECK(inc_crash.has_minidump && inc_crash.minidump_name == "minidump.dmp");
+        CHECK(inc_crash.headline.find("wrrr0") == std::string::npos);
+
+        // Reset baseline & simulate new Co-op desync report
+        base = crash::capture_session_baseline(gd);
+        Sleep(25);
+        write_text(gd / "gtmf_coop/logs/desync_report_slot0.txt",
+                   "GTMF Co-op desync report, mod v0.4.4, this PC is the HOST\n"
+                   "same Windows C runtime: 10.0.26100.10248\n"
+                   "BATTLE turn 1451: first difference in random numbers.\n");
+        auto inc_desync = crash::detect_session_incident(gd, base);
+        CHECK(inc_desync.detected && inc_desync.kind == "coop_desync");
+        CHECK(inc_desync.detected_coop_role == "host");
+        CHECK(inc_desync.headline.find("first difference") != std::string::npos);
+
+        // Build bundle without minidump, then with minidump
+        crash::ReportRequest req;
+        req.kind = "coop_desync";
+        req.coop_role = "host";
+        req.user_note = "Crashed for user@test.com at 198.51.100.77";
+        req.include_minidump = false;
+        req.mods = {{"gtmf_coop", "GTMF Co-op", "dll", "v0.4.4", true, 0}};
+
+        auto rep1 = crash::build_crash_report(gd, req);
+        CHECK(rep1.report_id.rfind("GTMF-", 0) == 0);
+        CHECK(rep1.minidump_available && rep1.minidump_name == "minidump.dmp");
+
+        mz_zip_archive zr = {};
+        CHECK(mz_zip_reader_init_mem(&zr, rep1.zip_bytes.data(), rep1.zip_bytes.size(), 0) == MZ_TRUE);
+        CHECK(mz_zip_reader_locate_file(&zr, "game/sysinfo.log", nullptr, 0) < 0);
+        CHECK(mz_zip_reader_locate_file(&zr, "game/minidump.dmp", nullptr, 0) < 0);
+        int ini_idx = mz_zip_reader_locate_file(&zr, "coop/gtmf_coop.ini", nullptr, 0);
+        CHECK(ini_idx >= 0);
+        size_t ini_sz = 0;
+        void* ini_ptr = mz_zip_reader_extract_to_heap(&zr, ini_idx, &ini_sz, 0);
+        CHECK(ini_ptr != nullptr);
+        std::string ini_txt(static_cast<const char*>(ini_ptr), ini_sz);
+        mz_free(ini_ptr);
+        CHECK(ini_txt.find("198.51.100.77") == std::string::npos);
+        CHECK(ini_txt.find("<REDACTED_IP>") != std::string::npos);
+        mz_zip_reader_end(&zr);
+
+        req.include_minidump = true;
+        auto rep2 = crash::build_crash_report(gd, req);
+        mz_zip_archive zr2 = {};
+        CHECK(mz_zip_reader_init_mem(&zr2, rep2.zip_bytes.data(), rep2.zip_bytes.size(), 0) == MZ_TRUE);
+        CHECK(mz_zip_reader_locate_file(&zr2, "game/minidump.dmp", nullptr, 0) >= 0);
+        mz_zip_reader_end(&zr2);
+
+        std::cout << "  [PASS] Privacy scrubber, post-session crash/desync detection, and diagnostic bundle builder\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
