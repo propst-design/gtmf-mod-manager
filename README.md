@@ -45,7 +45,7 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - **Collision guard** — refuses to silently clobber colliding files (e.g. two `dinput8.dll` mods) and names the conflicting mod.
   - **Config preservation** — syncs modified `.ini` / `.cfg` / `.json` / `.toml` files back to staging before disabling so your settings survive toggles.
 - **Safe manual updates** — importing a newer copy of a mod you already have asks whether to **replace** it (keeps load order and `.ini` settings) or install it separately.
-- **Mod details** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or to open its folder and edit its settings files.
+- **Mod details** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or to open its folder, edit its settings files, or remove it.
 - **Presets & 1-Click Restore Vanilla**
   - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click. The toolbar shows the active preset; delete presets with **✕** in the menu.
   - Choose **⋯ → Turn off all mods (vanilla)** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.

@@ -12,8 +12,8 @@
     --surface-hover: #21272d;
     --border: #2a323a;
     --text: #e7ecf1;
-    --muted: #8a96a3;
-    --dim: #5e6975;
+    --muted: #9aa6b3;
+    --dim: #8793a0;
 
     --on-bg: #1c3a28;
     --on-fg: #7de29e;
@@ -183,9 +183,7 @@
 
   /* Mod details */
   .mod-info { cursor: pointer; }
-  button.mod-name { padding: 0; border: none; background: transparent; font-family: inherit; text-align: left; cursor: pointer; }
-  .mod-info:hover button.mod-name { text-decoration: underline; }
-  button.mod-name:focus-visible { outline: 2px solid var(--on-fg); outline-offset: 2px; }
+  .mod-info:hover .mod-name { text-decoration: underline; }
   #detailsModal { user-select: text; }
   .details-meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
   .details-desc { font-size: 13px; line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; user-select: text; }
@@ -328,19 +326,24 @@
   .mod-card.enabled { border-color: var(--on-border); }
   .mod-card.warning { border-color: var(--warn-border); }
 
+  /* Sliding switch; .sw puts the same switch in front of a button label */
   .toggle-pill {
-    min-width: 60px; width: auto; height: 34px; padding: 0 10px; border-radius: 4px;
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 12px; font-weight: 800; letter-spacing: 0.8px;
-    cursor: pointer; flex-shrink: 0;
-    background: var(--off-bg); color: var(--off-fg); border: 1px solid var(--off-border);
-    transition: all 0.12s;
+    display: inline-flex; padding: 5px 2px; border: none; border-radius: 14px;
+    background: transparent; cursor: pointer; flex-shrink: 0;
   }
-  .toggle-pill:hover:not(:disabled) { background: var(--off-hover); }
-  .toggle-pill.on {
-    background: var(--on-bg); color: var(--on-fg); border-color: var(--on-border);
+  .toggle-pill::before, .btn.sw::before {
+    content: ""; box-sizing: border-box; flex-shrink: 0;
+    width: 40px; height: 22px; border-radius: 11px; border: 1px solid #6f7b88;
+    background: radial-gradient(circle at 10px 50%, #aab4bf 7px, transparent 7.6px) var(--off-bg);
+    transition: background-color 0.12s, border-color 0.12s;
   }
-  .toggle-pill.on:hover:not(:disabled) { background: var(--on-hover); }
+  .btn.sw { gap: 8px; }
+  .btn.sw::before { width: 32px; height: 18px; background: radial-gradient(circle at 8px 50%, #aab4bf 5.5px, transparent 6.1px) var(--off-bg); }
+  .toggle-pill.on::before {
+    background: radial-gradient(circle at 28px 50%, #eafff0 7px, transparent 7.6px) #2f7d4b; border-color: #58b57c;
+  }
+  .btn.sw.on::before { background: radial-gradient(circle at 22px 50%, #eafff0 5.5px, transparent 6.1px) #2f7d4b; border-color: #58b57c; }
+  .toggle-pill:hover:not(:disabled)::before { border-color: var(--text); }
   .toggle-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .mod-info { flex: 1; min-width: 0; }
@@ -371,10 +374,11 @@
   }
   .btn.info:hover:not(:disabled) { background: #234663; }
 
+  .badge.names { display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0; font-size: 11px; }
+
   .mod-meta {
     margin-top: 4px;
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11.5px; color: var(--muted);
+    font-size: 12px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
 
@@ -716,9 +720,8 @@
   <footer class="footer">
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
-      <span id="countFooter">0 ON • 0 OFF</span>
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.10.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.11.0</button>
     </div>
   </footer>
 </div>
@@ -770,6 +773,7 @@
     <div class="details-meta" id="detailsMeta"></div>
     <div class="modal-scroll" id="detailsBody"></div>
     <div class="modal-actions" style="margin-top:12px">
+      <button class="btn danger" id="btnDetailsRemove" style="margin-right:auto" data-i18n="btn_remove">Remove</button>
       <button class="btn" id="btnDetailsFolder" data-i18n="details_open_folder">Open Folder</button>
       <button class="btn" id="btnDetailsGitHub" data-i18n="catalog_github_btn">GitHub</button>
       <button class="btn primary" id="btnDetailsClose" data-i18n="btn_close">Close</button>
@@ -963,7 +967,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.10.0",
+  app_version: "1.11.0",
   language: "auto",
   detected_language: "en",
   game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
@@ -1306,6 +1310,12 @@ function renderNotices() {
   visible[0].querySelector(".banner-actions").appendChild(more);
 }
 
+function syncSwitch(btn, on) {
+  btn.className = "btn sm sw" + (on ? " on" : "");
+  btn.setAttribute("role", "switch");
+  btn.setAttribute("aria-checked", String(!!on));
+}
+
 function render() {
   applyStaticI18n();
   const locked = state.running_processes && state.running_processes.length > 0;
@@ -1333,6 +1343,7 @@ function render() {
   }
 
   document.getElementById("btnLaunch").disabled = busy || !state.game_dir;
+  document.getElementById("btnDetailsRemove").disabled = busy;
   document.getElementById("btnVanilla").disabled = busy || !state.game_dir;
   document.getElementById("btnAdd").disabled = busy || !state.game_dir;
   document.getElementById("btnAddArchive").disabled = busy || !state.game_dir;
@@ -1348,7 +1359,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.10.0");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.11.0");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1362,7 +1373,7 @@ function render() {
   const mt = state.merged_tables || [];
   const amBtn = document.getElementById("btnToggleAutoMerge");
   amBtn.textContent = amOn ? t("auto_merge_on") : t("auto_merge_off");
-  amBtn.className = amOn ? "btn primary sm" : "btn sm";
+  syncSwitch(amBtn, amOn);
   amBtn.disabled = busy || !state.game_dir;
   const amStat = document.getElementById("setMergeStatus");
   amStat.textContent = amOn
@@ -1384,13 +1395,13 @@ function render() {
   const optBtn = document.getElementById("btnToggleCrashOptIn");
   const optStat = document.getElementById("setCrashOptInStatus");
   optBtn.textContent = cr.opt_in ? t("crash_optin_on") : t("crash_optin_off");
-  optBtn.className = cr.opt_in ? "btn primary sm" : "btn sm";
+  syncSwitch(optBtn, cr.opt_in);
   optStat.textContent = cr.opt_in ? t("crash_status_opted_in") : t("crash_status_ask");
   optStat.style.color = cr.opt_in ? "var(--on-fg)" : "var(--dim)";
 
   const alBtn = document.getElementById("btnToggleCrashAlerts");
   alBtn.textContent = cr.alerts_enabled !== false ? t("crash_alerts_on") : t("crash_alerts_off");
-  alBtn.className = cr.alerts_enabled !== false ? "btn primary sm" : "btn sm";
+  syncSwitch(alBtn, cr.alerts_enabled !== false);
 
   const ibanner = document.getElementById("incidentBanner");
   const inc = cr.incident || {};
@@ -1439,7 +1450,6 @@ function render() {
   const total = state.mods.length;
   const enabledCount = state.mods.filter((m) => m.enabled).length;
   document.getElementById("countTop").textContent = t("count_top", { enabled: enabledCount, total });
-  document.getElementById("countFooter").textContent = t("count_footer", { on: enabledCount, off: total - enabledCount });
 
   // Mod list
   endReorder();
@@ -1500,7 +1510,7 @@ function render() {
     }
     if (m.conflicts && m.conflicts.length > 0) {
       const allMerged = m.conflicts.every((c) => c.auto_merged);
-      const winsAll = m.conflicts.every((c) => c.this_wins);
+      const winsAll = m.conflicts.every((c) => c.auto_merged || c.this_wins);
       if (allMerged) {
         const tip = m.conflicts.map((c) => {
           const entries = c.shared_entries.slice(0, 8).join(", ") + (c.shared_entries.length > 8 ? " ..." : "");
@@ -1515,17 +1525,14 @@ function render() {
           return t("tip_conflict_line", { verb, other: c.other_mod_name, entries });
         }).join("\n");
         const cls = winsAll ? "conflict-win" : "conflict-lose";
-        const lbl = winsAll ? t("badge_overrides") : t("badge_overridden");
-        badges += `<span class="badge ${cls}" title="${escapeHtml(tip)}">${escapeHtml(lbl)}</span>`;
+        // Name who wins (or loses) right on the row; the details panel has the full story
+        const named = m.conflicts.filter((c) => !c.auto_merged && c.this_wins === winsAll).map((c) => c.other_mod_name);
+        const other = named[0] + (named.length > 1 ? ` +${named.length - 1}` : "");
+        badges += `<span class="badge names ${cls}" title="${escapeHtml(tip)}">${escapeHtml(t(winsAll ? "badge_overrides" : "badge_overridden", { other }))}</span>`;
       }
     }
 
     const parts = [];
-    if (m.addon_folder) parts.push(`data/addons/${m.addon_folder}`);
-    if (m.root_files && m.root_files.length > 0) {
-      const prev = m.root_files.slice(0, 3).join(", ") + (m.root_files.length > 3 ? ` ${t("more_items", { n: m.root_files.length - 3 })}` : "");
-      parts.push(prev);
-    }
     if (m.authors) parts.push(m.authors);
     if (m.version) parts.push(m.version);
 
@@ -1547,21 +1554,20 @@ function render() {
     html += `
       <div class="${cardCls}" data-card="${escapeHtml(m.id)}" ${idx >= 0 ? "data-addon" : ""}>
         <div class="drag-grip ${idx < 0 || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#8942;&#8942;</div>
-        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
-          ${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}
-        </button>
+        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}"
+          role="switch" aria-checked="${!!m.enabled}" aria-label="${escapeHtml(m.name)}" title="${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}" ${busy ? "disabled" : ""}></button>
         <div class="mod-info" data-details="${escapeHtml(m.id)}">
           <div class="mod-title-row">
-            <button class="mod-name" data-act="details" data-id="${escapeHtml(m.id)}" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</button>
+            <span class="mod-name" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</span>
             ${badges}
           </div>
-          <div class="mod-meta">${escapeHtml(parts.join("  •  ") || m.id)}</div>
+          <div class="mod-meta">${escapeHtml(parts.join("  •  "))}</div>
         </div>
         <div class="mod-actions">
           ${updateBtn}
           ${repairBtn}
           ${moveBtns}
-          <button class="btn danger sm" data-act="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>${escapeHtml(t("btn_remove"))}</button>
+          <button class="btn sm" data-act="details" data-id="${escapeHtml(m.id)}" aria-label="${escapeHtml(t("btn_details") + ": " + m.name)}">${escapeHtml(t("btn_details"))}</button>
         </div>
       </div>`;
   });
@@ -1732,15 +1738,6 @@ document.getElementById("modList").addEventListener("click", (e) => {
     const from = state.mods.filter(isAddonMod).findIndex((m) => m.id === id);
     moveAddonTo(id, from + (act === "up" ? -1 : 1));
   }
-  else if (act === "remove") {
-    openModal({
-      title: t("modal_remove_title"),
-      body: t("modal_remove_body", { name: btn.dataset.name }),
-      confirmText: t("modal_remove_confirm"),
-      danger: true,
-      onConfirm: () => post({ cmd: "remove", id }),
-    });
-  }
 });
 
 // Mod details
@@ -1821,6 +1818,18 @@ document.getElementById("detailsBody").addEventListener("click", (e) => {
   const edit = e.target.closest("[data-edit]");
   if (edit) post({ cmd: "edit_config", id: detailsId, file: edit.dataset.edit });
 });
+document.getElementById("btnDetailsRemove").onclick = () => {
+  const m = state.mods.find((x) => x.id === detailsId);
+  closeDetails();
+  if (!m) return;
+  openModal({
+    title: t("modal_remove_title"),
+    body: t("modal_remove_body", { name: m.name }),
+    confirmText: t("modal_remove_confirm"),
+    danger: true,
+    onConfirm: () => post({ cmd: "remove", id: m.id }),
+  });
+};
 document.getElementById("btnDetailsFolder").onclick = () => post({ cmd: "open_mod_dir", id: detailsId });
 document.getElementById("btnDetailsClose").onclick = closeDetails;
 document.getElementById("detailsBackdrop").addEventListener("click", (e) => {

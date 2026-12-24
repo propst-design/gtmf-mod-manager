@@ -1269,9 +1269,9 @@ struct AppHost {
             }
             return [=]() {
                 if (imported == 1) {
-                    push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — click OFF to enable.", "ok");
+                    push_state_i18n("status_imported_one", {{"name", last_name}}, "Imported '" + last_name + "' — switch it on to use it.", "ok");
                 } else if (imported > 1) {
-                    push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — click OFF to enable.", "ok");
+                    push_state_i18n("status_imported_many", {{"n", imported}}, "Imported " + std::to_string(imported) + " mods — switch it on to use it.", "ok");
                 }
                 if (!errors.empty()) push_state(errors, "error");
                 if (dups.empty()) return;
@@ -1309,7 +1309,7 @@ struct AppHost {
                 if (replace) {
                     push_state_i18n("status_mod_replaced", {{"name", name}}, "Replaced '" + name + "' (load order and settings kept).", "ok");
                 } else {
-                    push_state_i18n("status_imported_one", {{"name", name}}, "Imported '" + name + "' — click OFF to enable.", "ok");
+                    push_state_i18n("status_imported_one", {{"name", name}}, "Imported '" + name + "' — switch it on to use it.", "ok");
                 }
             };
         };
