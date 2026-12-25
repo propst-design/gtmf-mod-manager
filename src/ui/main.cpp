@@ -180,7 +180,7 @@ std::string load_embedded_text_resource(int res_id) {
     return std::string(ptr, sz);
 }
 
-std::string load_embedded_html() {
+std::string load_embedded_html(bool light_theme) {
     std::string html = load_embedded_text_resource(IDR_HTML_UI);
     if (html.empty()) return "<html><body style='background:#131619;color:#fff'>Missing UI resource</body></html>";
     std::string i18n_js = load_embedded_text_resource(IDR_I18N_JS);
@@ -188,6 +188,10 @@ std::string load_embedded_html() {
     auto pos = html.find(marker);
     if (pos != std::string::npos) {
         html.replace(pos, marker.size(), i18n_js);
+    }
+    const std::string root = "<html lang=\"en\">";
+    if (light_theme && (pos = html.find(root)) != std::string::npos) {
+        html.replace(pos, root.size(), "<html lang=\"en\" class=\"light\">");
     }
     return html;
 }
@@ -801,6 +805,7 @@ struct AppHost {
     bool crash_alerts_enabled = true;
     std::string custom_crash_endpoint;
     std::string language_pref = "auto";
+    bool light_theme = false;
     bool game_was_running = false;
     bool has_session_run = false;
     gtmf::crash::SessionBaseline session_baseline;
@@ -939,6 +944,7 @@ struct AppHost {
                 custom_crash_endpoint = cfg.value("crash_report_endpoint", "");
                 std::string lang = cfg.value("language", "auto");
                 language_pref = gtmf::is_valid_language_pref(lang) ? lang : "auto";
+                light_theme = cfg.value("theme", "dark") == "light";
                 if (cfg.contains("store_dirs") && cfg["store_dirs"].is_object()) {
                     for (auto it = cfg["store_dirs"].begin(); it != cfg["store_dirs"].end(); ++it) {
                         if (it.value().is_string()) {
@@ -977,6 +983,22 @@ struct AppHost {
         return app_data_dir / ("store_" + steam_app_id);
     }
 
+    // Title bar and the colour shown before the page has painted
+    void apply_window_theme() {
+        if (!hwnd) return;
+        BOOL dark = light_theme ? FALSE : TRUE;
+        if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark)))) {
+            DwmSetWindowAttribute(hwnd, 19, &dark, sizeof(dark));
+        }
+        ICoreWebView2Controller2* ctrl2 = nullptr;
+        if (controller && SUCCEEDED(controller->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+            COREWEBVIEW2_COLOR bg = {255, 28, 29, 32};
+            if (light_theme) bg = {255, 251, 251, 250};
+            ctrl2->put_DefaultBackgroundColor(bg);
+            ctrl2->Release();
+        }
+    }
+
     void save_config() {
         try {
             json sd = json::object();
@@ -987,6 +1009,7 @@ struct AppHost {
                 {"crash_reporting_opt_in", crash_reporting_opt_in},
                 {"crash_alerts_enabled", crash_alerts_enabled},
                 {"language", language_pref},
+                {"theme", light_theme ? "light" : "dark"},
             };
             if (!custom_crash_endpoint.empty()) {
                 cfg["crash_report_endpoint"] = custom_crash_endpoint;
@@ -1077,6 +1100,7 @@ struct AppHost {
         json data = {
             {"app_version", gtmf::kAppVersion},
             {"language", language_pref},
+            {"theme", light_theme ? "light" : "dark"},
             {"detected_language", gtmf::lang_from_win32_langid(GetUserDefaultUILanguage())},
             {"game_title", game_title},
             {"game_dir", game_dir.u8string()},
@@ -1387,6 +1411,13 @@ struct AppHost {
                     save_config();
                     push_state_i18n("status_lang_updated", {}, "Language updated.", "ok");
                 }
+                return;
+            }
+            if (cmd == "set_theme") {
+                light_theme = req.value("theme", "dark") == "light";
+                save_config();
+                apply_window_theme();
+                push_state();
                 return;
             }
             if (cmd == "check_update") {
@@ -2005,13 +2036,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     }
 }
 
-void enable_dark_titlebar(HWND hwnd) {
-    BOOL dark = TRUE;
-    if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark)))) {
-        DwmSetWindowAttribute(hwnd, 19, &dark, sizeof(dark));
-    }
-}
-
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
@@ -2045,7 +2069,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
     wc.hIcon = hIconBig;
     wc.hIconSm = hIconSmall;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(19, 22, 25));
+    wc.hbrBackground = CreateSolidBrush(host.light_theme ? RGB(251, 251, 250) : RGB(28, 29, 32));
     wc.lpszClassName = L"GTMFModManagerWnd";
     RegisterClassExW(&wc);
 
@@ -2062,7 +2086,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
         0, wc.lpszClassName, L"GTMF Mod Manager",
         WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, hinst, nullptr
     );
-    enable_dark_titlebar(host.hwnd);
+    host.apply_window_theme();
 
     ShowWindow(host.hwnd, show);
     UpdateWindow(host.hwnd);
@@ -2089,13 +2113,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
             host.controller->AddRef();
             host.controller->get_CoreWebView2(&host.webview);
 
-            // Set dark default background color so there is zero white flash
-            ICoreWebView2Controller2* ctrl2 = nullptr;
-            if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
-                COREWEBVIEW2_COLOR bg = {255, 19, 22, 25};
-                ctrl2->put_DefaultBackgroundColor(bg);
-                ctrl2->Release();
-            }
+            host.apply_window_theme(); // so there is no flash before the first paint
 
             // Lock down browser chrome (no context menu / status bar / zoom quirks)
             ICoreWebView2Settings* settings = nullptr;
@@ -2121,7 +2139,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdline, int show) {
             msg_handler->Release();
 
             host.resize_webview();
-            std::wstring html = utf8_to_wide(load_embedded_html());
+            std::wstring html = utf8_to_wide(load_embedded_html(host.light_theme));
             host.webview->NavigateToString(html.c_str());
             return S_OK;
         });

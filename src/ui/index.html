@@ -6,608 +6,345 @@
 <title>Graviteam Tactics — Mod Manager</title>
 <style>
   :root {
-    --bg: #131619;
-    --header: #0f1215;
-    --surface: #1b2025;
-    --surface-hover: #21272d;
-    --border: #2a323a;
-    --text: #e7ecf1;
-    --muted: #9aa6b3;
-    --dim: #8793a0;
-
-    --on-bg: #1c3a28;
-    --on-fg: #7de29e;
-    --on-border: #36734c;
-    --on-hover: #244b34;
-
-    --off-bg: #23282e;
-    --off-fg: #95a0ac;
-    --off-border: #38414b;
-    --off-hover: #2d343c;
-
-    --primary-bg: #3b6945;
-    --primary-hover: #497e55;
-    --primary-border: #558f61;
-
-    --btn-bg: #20262d;
-    --btn-hover: #2a323b;
-    --btn-border: #343e49;
-
-    --warn-bg: #2c2416;
-    --warn-border: #6d5424;
-    --warn-fg: #f3c86f;
-
-    --danger-bg: #351d1f;
-    --danger-hover: #4a2629;
-    --danger-border: #72363a;
-    --danger-fg: #ff9494;
+    color-scheme: dark;
+    --bg: #1c1d20; --surface: #242529; --fill: #323338; --fill-hover: #3d3e44; --hover: #26272b;
+    --text: #f1ede4; --muted: #aaa69d; --line: #2f3034;
+    --key: #ecd9a8; --key-text: #241f14; --off: #74757c; --knob: #1c1d20;
+    --warn: #ff9d7c; --shade: rgba(0, 0, 0, 0.6); --shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+    --dim: var(--muted); --on-fg: var(--text); --warn-fg: var(--warn);
+  }
+  :root.light {
+    color-scheme: light;
+    --bg: #fbfbfa; --surface: #ffffff; --fill: #e9ecec; --fill-hover: #dde2e2; --hover: #f0f2f2;
+    --text: #1d2226; --muted: #5a6369; --line: #e3e6e6;
+    --key: #22343c; --key-text: #ffffff; --off: #859096; --knob: #ffffff;
+    --warn: #b23a1e; --shade: rgba(29, 34, 38, 0.4); --shadow: 0 12px 36px rgba(29, 34, 38, 0.2);
   }
 
   * { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     background: var(--bg); color: var(--text);
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    font-size: 13px; overflow: hidden;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 14px; line-height: 1.4; overflow: hidden;
   }
-
-  .app {
-    display: flex; flex-direction: column; height: 100vh; position: relative;
-  }
+  h1, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; }
+  code { font-family: Consolas, monospace; font-size: 0.93em; }
+  .app { display: flex; flex-direction: column; height: 100vh; position: relative; }
 
   /* Header */
   .header {
-    background: var(--header);
-    border-bottom: 1px solid var(--border);
-    padding: 14px 20px;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    flex-shrink: 0;
+    padding: 18px 28px 12px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 20px;
   }
-  .brand h1 {
-    margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.6px; color: var(--text);
-  }
-  .brand-sub {
-    margin-top: 3px; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted);
-  }
+  .brand { min-width: 0; }
+  .brand h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.1; letter-spacing: -0.5px; }
+  .brand-sub { margin-top: 5px; display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .game-path-btn {
-    background: transparent; border: none; padding: 0; color: var(--muted);
-    font: inherit; cursor: pointer; text-align: left;
-    max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    transition: color 0.12s;
+    background: transparent; border: none; padding: 0; min-width: 0; color: inherit; font: inherit; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
   }
-  .game-path-btn:hover { color: var(--text); text-decoration: underline; }
-
-  .header-right {
-    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-  }
-
-  .status-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 11px; border-radius: 4px; font-size: 11.5px; font-weight: 700;
-    letter-spacing: 0.4px;
-    background: var(--on-bg); color: var(--on-fg); border: 1px solid var(--on-border);
-  }
-  .status-pill.locked {
-    background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border);
-  }
-  .status-dot {
-    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
-  }
+  .game-path-btn:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
+  .header-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  .status-pill { display: none; color: var(--warn); font-size: 13px; }
+  .status-pill.locked { display: block; }
+  #btnLaunch { height: 44px; padding: 0 30px; font-size: 17px; }
 
   /* Buttons */
   .btn {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 6px 12px; border-radius: 4px;
-    background: var(--btn-bg); color: var(--text);
-    border: 1px solid var(--btn-border);
-    font-family: inherit; font-size: 12px; font-weight: 600;
-    cursor: pointer; transition: background 0.12s, border-color 0.12s, opacity 0.12s;
-    white-space: nowrap;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 34px; padding: 0 12px; border: none; border-radius: 6px;
+    background: transparent; color: var(--text); font: inherit; cursor: pointer; white-space: nowrap;
   }
-  .btn:hover:not(:disabled) { background: var(--btn-hover); }
-  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn.primary {
-    background: var(--primary-bg); border-color: var(--primary-border); color: #f4f9f5;
-    padding: 6px 15px; font-weight: 700; letter-spacing: 0.3px;
+  .btn:hover:not(:disabled) { background: var(--hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.sm { height: 30px; padding: 0 10px; font-size: 13.5px; }
+  .modal .btn, .banner .btn, .dl-bar .btn, .header .btn { background: var(--fill); }
+  .modal .btn:hover:not(:disabled), .banner .btn:hover:not(:disabled), .dl-bar .btn:hover:not(:disabled), .header .btn:hover:not(:disabled) { background: var(--fill-hover); }
+  .btn.primary, .modal .btn.primary, .banner .btn.primary, .header .btn.primary { background: var(--key); color: var(--key-text); font-weight: 600; }
+  .btn.primary:hover:not(:disabled), .modal .btn.primary:hover:not(:disabled), .banner .btn.primary:hover:not(:disabled), .header .btn.primary:hover:not(:disabled) { background: var(--key); filter: brightness(1.08); }
+  .btn.danger { color: var(--warn); }
+  .btn.warn, .btn.info { font-weight: 600; }
+  .btn:focus-visible, .menu-item:focus-visible, .preset-del:focus-visible, .toggle-pill:focus-visible,
+  .game-path-btn:focus-visible, .version-btn:focus-visible, .toast-close:focus-visible, select:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--text); outline-offset: 1px;
   }
-  .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
-  .btn.warn {
-    background: #473719; border-color: var(--warn-border); color: #ffe3a3;
-  }
-  .btn.warn:hover:not(:disabled) { background: #5a4620; }
-  .btn.danger {
-    background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg);
-  }
-  .btn.danger:hover:not(:disabled) { background: var(--danger-hover); }
-  .btn.sm { padding: 4px 9px; font-size: 11.5px; }
-  .btn.icon { padding: 4px 8px; font-size: 11px; min-width: 28px; justify-content: center; }
 
   /* Toolbar */
   .toolbar {
-    padding: 12px 20px 10px;
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    flex-shrink: 0; flex-wrap: wrap;
+    padding: 2px 16px 4px 28px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 2px 12px; flex-wrap: wrap;
   }
-  .toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-  select.preset-select {
-    background: var(--btn-bg); color: var(--text);
-    border: 1px solid var(--btn-border); border-radius: 4px;
-    padding: 5px 10px; font-family: inherit; font-size: 12px; font-weight: 600;
-    cursor: pointer; outline: none;
+  .toolbar-group { display: flex; align-items: center; gap: 1px; }
+  .toolbar .toolbar-group { margin-left: auto; }
+  .catalog-head .toolbar-group { gap: 8px; }
+  #countTop { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  #countTop span { margin-left: 8px; font-weight: 400; color: var(--muted); }
+  select {
+    height: 32px; padding: 0 8px; border: none; border-radius: 6px;
+    background: var(--fill); color: var(--text); font: inherit; cursor: pointer;
   }
-  select.preset-select:hover { background: var(--btn-hover); }
+  select option { background: var(--surface); color: var(--text); }
 
-  /* Unmanaged Banner */
+  /* Notices: only the most important row shows until expanded */
   .banner {
-    margin: 0 20px 10px;
-    padding: 10px 14px;
-    background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 5px;
+    margin: 2px 16px 4px; padding: 6px 8px 6px 12px; min-height: 42px; border-radius: 7px;
+    background: var(--hover); flex-shrink: 0;
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    flex-shrink: 0;
   }
-  .banner.hidden { display: none; }
-  .banner.update {
-    background: #162633; border-color: #2f5a7a;
-  }
-  .banner.update .banner-text { color: #9ad0fa; }
-  .banner-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .version-btn {
-    background: transparent; border: none; padding: 0; color: var(--dim);
-    font: inherit; cursor: pointer; transition: color 0.12s;
-  }
-  .version-btn:hover { color: var(--text); text-decoration: underline; }
-  .banner-text { color: var(--warn-fg); font-size: 12px; font-weight: 600; line-height: 1.4; }
+  .banner.hidden, .notices .banner.collapsed { display: none; }
+  .banner-text { min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner.crash .banner-text { color: var(--warn); }
+  #coopText { white-space: normal; overflow: visible; }
+  .banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
-  /* Compact notices: only the most important row shows until expanded */
-  .notices .banner { margin: 0 20px 6px; padding: 5px 8px 5px 12px; min-height: 34px; }
-  .notices .banner-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .notices .banner.collapsed { display: none; }
-  .notice-more { flex-shrink: 0; }
-
-  /* Download progress (shown in the main window and inside Get Mods) */
+  /* Download progress (shown in the main window and inside Get mods) */
   .dl-bar {
-    display: none; align-items: center; gap: 12px; flex-shrink: 0;
-    padding: 6px 8px 6px 12px; min-height: 34px;
-    background: #162633; border: 1px solid #2f5a7a; border-radius: 5px;
-    color: #9ad0fa; font-size: 12px; font-weight: 600;
+    display: none; align-items: center; gap: 14px; flex-shrink: 0;
+    padding: 6px 8px 6px 12px; min-height: 42px; border-radius: 7px; background: var(--hover); font-size: 13.5px;
   }
+  .modal .dl-bar { margin-bottom: 12px; background: var(--bg); }
   .dl-bar.active { display: flex; }
-  .app > .dl-bar { margin: 0 20px 6px; }
-  .modal .dl-bar { margin-top: 10px; }
+  .app > .dl-bar { margin: 2px 16px 4px; }
   .dl-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .dl-track { flex: 1; min-width: 80px; height: 6px; border-radius: 3px; background: #0e1a24; overflow: hidden; }
-  .dl-fill { height: 100%; width: 0; border-radius: 3px; background: #5fb0ee; transition: width 0.12s linear; }
+  .dl-track { flex: 1; min-width: 80px; height: 5px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+  .dl-fill { height: 100%; width: 0; border-radius: 3px; background: var(--key); transition: width 0.12s linear; }
   .dl-bar.unknown .dl-fill { width: 30%; animation: dl-slide 1.2s ease-in-out infinite alternate; }
   @keyframes dl-slide { from { margin-left: 0; } to { margin-left: 70%; } }
-
-  #coopText { white-space: normal; overflow: visible; }
-
-  /* Mod details */
-  .mod-info { cursor: pointer; }
-  .mod-info:hover .mod-name { text-decoration: underline; }
-  #detailsModal { user-select: text; }
-  .details-meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
-  .details-desc { font-size: 13px; line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; user-select: text; }
-  .details-sec { margin-bottom: 14px; }
-  .details-sec h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--text); }
-  .details-sec p { margin: 0 0 6px; color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
-  .details-sec code { font-family: Consolas, monospace; font-size: 11.5px; }
-  .details-sec summary { cursor: pointer; font-size: 12.5px; font-weight: 700; }
-  .details-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12px; }
-  .details-row span:first-child { font-family: Consolas, monospace; min-width: 0; overflow-wrap: anywhere; user-select: text; }
-  .details-row span:last-child { color: var(--muted); flex-shrink: 0; }
-
-  /* Mod sections & drag-to-reorder */
-  .section-head { padding: 4px 2px 0; font-size: 11.5px; font-weight: 700; color: var(--muted); }
-  .section-head span { font-weight: 500; }
-  .drag-grip {
-    width: 16px; margin: -11px -6px -11px -8px; align-self: stretch; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-    color: var(--muted); font-size: 15px; cursor: grab; touch-action: none;
-  }
-  .drag-grip:hover { color: var(--text); }
-  .drag-grip.off { visibility: hidden; }
-  .mod-card { position: relative; }
-  .mod-card.dragging { opacity: 0.45; }
-  body.reordering, body.reordering * { cursor: grabbing !important; }
-  .mod-card.drop-above::before, .mod-card.drop-below::after {
-    content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px;
-    background: var(--on-fg); pointer-events: none;
-  }
-  .mod-card.drop-above::before { top: -7px; }
-  .mod-card.drop-below::after { bottom: -7px; }
+  @media (prefers-reduced-motion: reduce) { .dl-bar.unknown .dl-fill { width: 100%; animation: none; } }
 
   /* Dropdown menus */
   .menu-wrap { position: relative; display: inline-flex; }
   .menu {
     position: absolute; top: calc(100% + 4px); left: 0; z-index: 40;
-    min-width: 210px; max-width: 340px; padding: 4px;
-    background: var(--surface); border: 1px solid var(--btn-border); border-radius: 5px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    min-width: 230px; max-width: 340px; padding: 5px; border-radius: 9px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow);
     display: none; flex-direction: column;
   }
   .menu.right { left: auto; right: 0; }
   .menu.open { display: flex; }
-  .menu-item {
+  .menu-item, .modal .menu-item, .banner .menu-item {
     display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
-    padding: 7px 10px; border: none; border-radius: 3px; background: transparent;
-    color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600;
-    text-align: left; cursor: pointer;
+    padding: 7px 10px; border: none; border-radius: 5px; background: transparent;
+    color: var(--text); font: inherit; text-align: left; cursor: pointer;
   }
-  .menu-item:hover:not(:disabled) { background: var(--btn-hover); }
-  .menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
-  .menu-sep { height: 1px; margin: 4px 2px; background: var(--border); flex-shrink: 0; }
-  .menu-note { padding: 7px 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-  #updateMenu { width: 320px; }
-  #updateAutoNote { padding-top: 0; font-weight: 400; white-space: normal; }
+  .menu-item:hover:not(:disabled) { background: var(--fill); }
+  .menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+  .menu-sep { height: 1px; margin: 5px 10px; background: var(--line); flex-shrink: 0; }
+  .menu-note { padding: 6px 10px; color: var(--muted); font-size: 13px; }
+  #updateMenu { width: 330px; }
+  #updateAutoNote { padding-top: 0; white-space: normal; }
   .preset-list { max-height: 240px; overflow-y: auto; }
   .preset-row { display: flex; align-items: center; }
   .preset-row .menu-item { flex: 1; }
-  .preset-check { width: 12px; flex-shrink: 0; color: var(--on-fg); }
+  .preset-check { width: 12px; flex-shrink: 0; }
   .preset-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preset-count { margin-left: auto; flex-shrink: 0; color: var(--muted); font-weight: 500; font-size: 11.5px; }
-  .preset-count.missing { color: var(--warn-fg); }
+  .preset-count { margin-left: auto; flex-shrink: 0; color: var(--muted); font-size: 13px; }
+  .preset-count.missing { color: var(--warn); }
   .preset-del {
-    flex-shrink: 0; padding: 5px 8px; border: none; border-radius: 3px; background: transparent;
+    flex-shrink: 0; padding: 6px 9px; border: none; border-radius: 5px; background: transparent;
     color: var(--muted); font: inherit; cursor: pointer;
   }
-  .preset-del:hover { background: var(--danger-bg); color: var(--danger-fg); }
+  .preset-del:hover { background: var(--fill); color: var(--warn); }
   #btnPresets { max-width: 210px; }
   #presetLabel { overflow: hidden; text-overflow: ellipsis; }
-  .btn:focus-visible, .menu-item:focus-visible, .preset-del:focus-visible, .toggle-pill:focus-visible {
-    outline: 2px solid var(--on-fg); outline-offset: 1px;
-  }
 
   /* Toasts sit above every dialog */
   .toasts {
-    position: fixed; left: 20px; bottom: 48px; z-index: 80;
+    position: fixed; left: 20px; bottom: 44px; z-index: 80;
     display: flex; flex-direction: column; gap: 8px;
-    width: min(400px, calc(100vw - 40px)); pointer-events: none;
+    width: min(420px, calc(100vw - 40px)); pointer-events: none;
   }
   .toast {
-    display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 13px;
-    background: #20262d; border: 1px solid var(--btn-border); border-radius: 5px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); pointer-events: auto;
-    font-size: 12.5px; line-height: 1.45; color: var(--text);
+    display: flex; align-items: flex-start; gap: 8px; padding: 12px 8px 12px 15px; border-radius: 9px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); pointer-events: auto; font-size: 13.5px;
   }
-  .toast.ok { background: var(--on-bg); border-color: var(--on-border); color: var(--on-fg); }
-  .toast.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
-  .toast.error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg); }
+  .toast.warn, .toast.error { color: var(--warn); }
+  .toast.error { box-shadow: 0 0 0 1px var(--warn), var(--shadow); }
   .toast-text {
     flex: 1; min-width: 0; max-height: 140px; overflow-y: auto;
     white-space: pre-line; overflow-wrap: anywhere; user-select: text;
   }
-  .toast-close {
-    border: none; background: transparent; color: inherit; cursor: pointer;
-    font: inherit; padding: 0 5px; opacity: 0.75;
-  }
-  .toast-close:hover { opacity: 1; }
+  .toast-close { border: none; background: transparent; color: inherit; cursor: pointer; font: inherit; padding: 0 6px; }
 
-  /* List Header */
-  .list-header {
-    padding: 2px 22px 6px;
-    display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: var(--dim);
-    flex-shrink: 0;
-  }
-  .list-header-right { color: var(--muted); font-weight: 500; letter-spacing: 0; }
-
-  /* Scrollable List */
-  .mod-list {
-    flex: 1; overflow-y: auto; padding: 0 20px 12px;
-    display: flex; flex-direction: column; gap: 8px;
-  }
-  .mod-list::-webkit-scrollbar,
-  .catalog-list::-webkit-scrollbar,
-  .modal-scroll::-webkit-scrollbar,
-  .modal::-webkit-scrollbar { width: 8px; height: 8px; }
-  .mod-list::-webkit-scrollbar-track { background: var(--bg); }
-  .catalog-list::-webkit-scrollbar-track,
-  .modal-scroll::-webkit-scrollbar-track,
-  .modal::-webkit-scrollbar-track { background: transparent; }
-  .mod-list::-webkit-scrollbar-thumb,
-  .catalog-list::-webkit-scrollbar-thumb,
-  .modal-scroll::-webkit-scrollbar-thumb,
-  .modal::-webkit-scrollbar-thumb { background: #2c353f; border-radius: 4px; }
-  .mod-list::-webkit-scrollbar-thumb:hover,
-  .catalog-list::-webkit-scrollbar-thumb:hover,
-  .modal-scroll::-webkit-scrollbar-thumb:hover,
-  .modal::-webkit-scrollbar-thumb:hover { background: #3b4653; }
-
-  /* Mod Card */
+  /* Mod list */
+  .mod-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 6px 10px 16px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--off); border: 3px solid transparent; background-clip: padding-box; border-radius: 5px; }
+  .section-head { padding: 8px 12px 5px; font-size: 13px; color: var(--muted); }
   .mod-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 11px 14px;
+    position: relative; min-height: 53px; padding: 6px 12px; border-radius: 7px;
     display: flex; align-items: center; gap: 14px;
-    transition: border-color 0.14s, background 0.14s;
   }
-  .mod-card:hover { background: var(--surface-hover); }
-  .mod-card.enabled { border-color: var(--on-border); }
-  .mod-card.warning { border-color: var(--warn-border); }
+  .mod-card + .mod-card::before {
+    content: ""; position: absolute; left: 52px; right: 12px; top: 0; height: 1px; background: var(--line);
+  }
+  .mod-card:hover { background: var(--hover); }
+  .mod-card:hover::before, .mod-card:hover + .mod-card::before { visibility: hidden; }
+  .lead { position: relative; width: 26px; align-self: stretch; flex-shrink: 0; display: grid; place-items: center; }
+  .rank { color: var(--muted); font-size: 17px; font-variant-numeric: tabular-nums; }
+  .drag-grip {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 17px; cursor: grab; touch-action: none; opacity: 0;
+  }
+  .drag-grip.off { display: none; }
+  .mod-info { flex: 1; min-width: 0; cursor: pointer; }
+  .mod-name { font-size: 15px; font-weight: 600; }
+  .mod-info > .mod-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mod-list .mod-card:not(.enabled) .mod-name { color: var(--muted); font-weight: 400; }
+  .mod-meta { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mod-card.warning .mod-meta { color: var(--warn); }
+  .mod-actions { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
+  .mod-actions .btn:hover:not(:disabled) { background: var(--fill); }
+  .btn.quiet { color: var(--muted); opacity: 0; }
+  .btn.icon { padding: 0 7px; font-size: 11px; }
+  .mod-card:hover .quiet, .mod-card:has(:focus-visible) .quiet { opacity: 1; }
+  .mod-card:hover .quiet:disabled, .mod-card:has(:focus-visible) .quiet:disabled { opacity: 0.4; }
+  .mod-card:hover .drag-grip, .mod-card.dragging .drag-grip { opacity: 1; }
+  .mod-card:hover .lead:has(.drag-grip:not(.off)) .rank, .mod-card.dragging .rank { opacity: 0; }
+  @media (hover: none) { .btn.quiet { opacity: 1; } }
+  .mod-card.dragging { opacity: 0.45; }
+  body.reordering, body.reordering * { cursor: grabbing !important; }
+  .mod-card.drop-above::after, .mod-card.drop-below::after {
+    content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px;
+    background: var(--key); pointer-events: none;
+  }
+  .mod-card.drop-above::after { top: -2px; }
+  .mod-card.drop-below::after { bottom: -2px; }
 
   /* Sliding switch; .sw puts the same switch in front of a button label */
-  .toggle-pill {
-    display: inline-flex; padding: 5px 2px; border: none; border-radius: 14px;
-    background: transparent; cursor: pointer; flex-shrink: 0;
-  }
+  .toggle-pill { display: inline-flex; padding: 4px 0; border: none; border-radius: 14px; background: transparent; cursor: pointer; flex-shrink: 0; }
   .toggle-pill::before, .btn.sw::before {
-    content: ""; box-sizing: border-box; flex-shrink: 0;
-    width: 40px; height: 22px; border-radius: 11px; border: 1px solid #6f7b88;
-    background: radial-gradient(circle at 10px 50%, #aab4bf 7px, transparent 7.6px) var(--off-bg);
-    transition: background-color 0.12s, border-color 0.12s;
+    content: ""; flex-shrink: 0; width: 40px; height: 23px; border-radius: 12px;
+    background: radial-gradient(circle at 11.5px 50%, var(--knob) 8px, transparent 8.6px) var(--off);
   }
-  .btn.sw { gap: 8px; }
-  .btn.sw::before { width: 32px; height: 18px; background: radial-gradient(circle at 8px 50%, #aab4bf 5.5px, transparent 6.1px) var(--off-bg); }
-  .toggle-pill.on::before {
-    background: radial-gradient(circle at 28px 50%, #eafff0 7px, transparent 7.6px) #2f7d4b; border-color: #58b57c;
-  }
-  .btn.sw.on::before { background: radial-gradient(circle at 22px 50%, #eafff0 5.5px, transparent 6.1px) #2f7d4b; border-color: #58b57c; }
-  .toggle-pill:hover:not(:disabled)::before { border-color: var(--text); }
+  .toggle-pill.on::before { background: radial-gradient(circle at 28.5px 50%, var(--knob) 8px, transparent 8.6px) var(--key); }
+  .btn.sw { gap: 9px; }
+  .btn.sw::before { width: 32px; height: 18px; background: radial-gradient(circle at 9px 50%, var(--knob) 6px, transparent 6.6px) var(--off); }
+  .btn.sw.on::before { background: radial-gradient(circle at 23px 50%, var(--knob) 6px, transparent 6.6px) var(--key); }
   .toggle-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 
-  .mod-info { flex: 1; min-width: 0; }
-  .mod-title-row {
-    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
-  }
-  .mod-name {
-    font-size: 13.5px; font-weight: 700; color: var(--text);
-  }
-  .mod-card:not(.enabled) .mod-name { color: #b2bcc7; }
-
-  .badge {
-    display: inline-flex; align-items: center;
-    padding: 2px 6px; border-radius: 3px;
-    font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
-  }
-  .badge.addon  { background: #1a2c3d; color: #7cbdf6; }
-  .badge.dll    { background: #332716; color: #ebb963; }
-  .badge.plugin { background: #163036; color: #6de0ec; }
-  .badge.hybrid { background: #292038; color: #c49ff5; }
-  .badge.rank   { background: #1c262e; color: #8cb5d6; font-family: Consolas, monospace; }
-  .badge.warn   { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid #59441e; cursor: help; }
-  .badge.conflict-win  { background: #1c2d2a; color: #7cd4c0; border: 1px solid #2b4e47; cursor: help; }
-  .badge.conflict-lose { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid #59441e; cursor: help; }
-  .badge.update-avail  { background: #162a3a; color: #8fd0ff; border: 1px solid #2d5c82; }
-  .btn.info {
-    background: #1b364d; border-color: #2f628c; color: #b5e0ff;
-  }
-  .btn.info:hover:not(:disabled) { background: #234663; }
-
-  .badge.names { display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0; font-size: 11px; }
-
-  .mod-meta {
-    margin-top: 4px;
-    font-size: 12px; color: var(--muted);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-
-  .mod-actions {
-    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
-  }
-
-  /* Empty State */
-  .empty-state {
-    background: var(--surface); border: 1px dashed var(--border); border-radius: 6px;
-    padding: 46px 24px; text-align: center;
-  }
-  .empty-state h2 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
-  .empty-state p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .empty-state { padding: 60px 24px; text-align: center; }
+  .empty-state h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+  .empty-state p { margin: 0 auto; max-width: 520px; color: var(--muted); }
 
   /* Footer */
   .footer {
-    background: var(--header);
-    border-top: 1px solid var(--border);
-    padding: 9px 20px;
+    padding: 4px 28px 8px; flex-shrink: 0; color: var(--muted); font-size: 13px;
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    font-size: 12px; flex-shrink: 0;
   }
-  .footer-msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .footer-msg.ok { color: var(--on-fg); }
-  .footer-msg.warn { color: var(--warn-fg); }
-  .footer-msg.error { color: var(--danger-fg); }
-  .footer-right {
-    font-family: Consolas, monospace; font-size: 11.5px; color: var(--dim);
-    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
-  }
+  .footer-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .footer-msg.ok { color: var(--text); }
+  .footer-msg.warn, .footer-msg.error { color: var(--warn); }
+  .footer-right { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+  .footer select { height: 26px; padding: 0 4px; background: transparent; color: inherit; }
+  .footer select:hover { color: var(--text); }
+  .version-btn { background: transparent; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+  .version-btn:hover { color: var(--text); text-decoration: underline; }
 
-  /* Drag-and-Drop Overlay */
+  /* Drag-and-drop overlay */
   .drop-overlay {
-    position: fixed; inset: 0; z-index: 50;
-    background: rgba(15, 22, 18, 0.88);
-    display: none; align-items: center; justify-content: center;
-    pointer-events: none;
+    position: fixed; inset: 0; z-index: 50; background: var(--shade);
+    display: none; align-items: center; justify-content: center; pointer-events: none;
   }
   .drop-overlay.active { display: flex; }
-  .drop-box {
-    border: 2px dashed var(--on-fg); border-radius: 10px;
-    padding: 42px 64px; text-align: center;
-    background: rgba(28, 58, 40, 0.35);
-  }
-  .drop-box h2 { margin: 0 0 6px; color: var(--on-fg); font-size: 18px; }
-  .drop-box p { margin: 0; color: var(--text); font-size: 13px; }
+  .drop-box { padding: 40px 60px; border-radius: 12px; text-align: center; background: var(--surface); box-shadow: 0 0 0 3px var(--key), var(--shadow); }
+  .drop-box h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+  .drop-box p { margin: 0; color: var(--muted); }
 
-  /* Clean Modal Dialog */
+  /* Dialogs */
   .modal-backdrop {
-    position: fixed; inset: 0; z-index: 60;
-    background: rgba(8, 10, 12, 0.72);
-    padding: 16px;
+    position: fixed; inset: 0; z-index: 60; background: var(--shade); padding: 16px;
     display: none; align-items: center; justify-content: center;
   }
   .modal-backdrop.active { display: flex; }
   .modal {
-    position: relative;
-    width: min(460px, 100%); max-width: 100%; max-height: 100%;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
-    padding: 18px 20px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-    overflow-y: auto;
+    position: relative; width: min(480px, 100%); max-width: 100%; max-height: 100%;
+    background: var(--surface); border-radius: 12px; padding: 22px 24px 20px;
+    box-shadow: 0 0 0 1px var(--line), var(--shadow); overflow-y: auto;
   }
   .modal.wide {
-    width: min(580px, 100%);
-    min-width: min(440px, 100%);
-    min-height: min(320px, 100%);
-    max-width: 100%; max-height: 100%;
-    display: flex; flex-direction: column;
-    overflow: hidden;
+    width: min(620px, 100%); min-width: min(440px, 100%); min-height: min(320px, 100%);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  .modal-scroll {
-    flex: 1 1 auto; min-height: 0; overflow-y: auto;
-    padding-right: 4px; margin-bottom: 12px;
+  .modal h3 { margin: 0 0 8px; font-size: 20px; font-weight: 600; line-height: 1.25; flex-shrink: 0; overflow-wrap: anywhere; }
+  .modal p { margin: 0 0 16px; color: var(--muted); font-size: 13.5px; line-height: 1.5; flex-shrink: 0; }
+  .modal input:not([type="checkbox"]), .crash-textarea {
+    width: 100%; padding: 8px 11px; margin-bottom: 14px; border: 1px solid var(--off); border-radius: 6px;
+    background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text;
   }
-  .modal-scroll .settings-section:last-child { margin-bottom: 0; }
+  .modal input:focus, .crash-textarea:focus { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+  #modalBody { white-space: pre-line; overflow-wrap: anywhere; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+  .modal-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 8px; margin-bottom: 14px; }
   .modal-resize-handle {
-    position: absolute; right: 3px; bottom: 3px;
-    width: 15px; height: 15px;
-    cursor: nwse-resize;
-    opacity: 0.45; transition: opacity 0.12s;
-    background:
-      linear-gradient(135deg, transparent 42%, var(--muted) 42%, var(--muted) 51%, transparent 51%),
-      linear-gradient(135deg, transparent 68%, var(--muted) 68%, var(--muted) 77%, transparent 77%);
+    position: absolute; right: 4px; bottom: 4px; width: 14px; height: 14px; cursor: nwse-resize; opacity: 0.5;
+    background: linear-gradient(135deg, transparent 50%, var(--off) 50%, var(--off) 58%, transparent 58%, transparent 74%, var(--off) 74%, var(--off) 82%, transparent 82%);
   }
-  .modal-resize-handle:hover,
-  .modal.resizing .modal-resize-handle { opacity: 0.95; }
-  .settings-section {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
-    padding: 12px 14px; margin-bottom: 12px;
-  }
-  .settings-label {
-    font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: var(--muted);
-    display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
-  }
-  .settings-path {
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11.5px; color: var(--text); word-break: break-all;
-    margin-bottom: 10px; line-height: 1.4;
-  }
-  .settings-hint {
-    font-size: 11.5px; color: var(--dim); margin: 0 0 10px; line-height: 1.45;
-  }
+  .modal-resize-handle:hover, .modal.resizing .modal-resize-handle { opacity: 1; }
+
+  /* Settings */
+  .settings-section { padding: 14px 0; }
+  .settings-section + .settings-section { border-top: 1px solid var(--line); }
+  .settings-label { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 4px; font-size: 15px; font-weight: 600; }
+  .settings-label span + span { font-size: 13px; font-weight: 400; text-align: right; }
+  .settings-path { font-family: Consolas, monospace; font-size: 13px; color: var(--muted); word-break: break-all; margin-bottom: 9px; }
+  .settings-hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; line-height: 1.5; }
   .settings-btns { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 
-  /* Get Mods Catalog Modal */
-  .modal.catalog {
-    width: min(760px, 100%);
-    height: min(580px, 100%);
-    min-width: min(480px, 100%);
-    min-height: min(320px, 100%);
-    max-width: 100%; max-height: 100%;
-    display: flex; flex-direction: column;
-    overflow: hidden;
-  }
-  .catalog-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 8px; flex-shrink: 0;
-  }
-  .catalog-head h3 { margin: 0; }
-  .catalog-intro { margin: 0 0 10px; flex-shrink: 0; }
-  .catalog-list {
-    overflow-y: auto; flex: 1 1 auto; min-height: 120px;
-    display: flex; flex-direction: column; gap: 8px;
-    margin-bottom: 12px; padding-right: 6px;
-  }
-  .catalog-card {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
-    padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    flex-shrink: 0;
-  }
-  .catalog-card-info { flex: 1; min-width: 0; }
-  .catalog-desc {
-    margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.4;
-  }
-  .catalog-sub {
-    margin-top: 4px; font-family: Consolas, monospace; font-size: 11px; color: var(--dim);
-  }
-  .catalog-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .catalog-custom-row {
-    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
-    padding-top: 10px; border-top: 1px solid var(--border); margin-bottom: 12px;
-  }
-  .catalog-custom-row input { margin-bottom: 0; flex: 1; }
-  .modal h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); flex-shrink: 0; }
-  .modal p { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.5; flex-shrink: 0; }
-  .modal input {
-    width: 100%; padding: 8px 10px; margin-bottom: 14px;
-    background: var(--bg); color: var(--text);
-    border: 1px solid var(--btn-border); border-radius: 4px;
-    font-family: inherit; font-size: 13px; outline: none;
-  }
-  .modal input:focus { border-color: var(--on-border); }
-  #modalBody { white-space: pre-line; overflow-wrap: anywhere; }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+  /* Mod details */
+  #detailsModal { user-select: text; }
+  .details-meta { color: var(--muted); font-size: 13px; margin-bottom: 14px; overflow-wrap: anywhere; }
+  .details-desc { line-height: 1.55; margin-bottom: 16px; overflow-wrap: anywhere; user-select: text; }
+  .details-sec { margin-bottom: 18px; }
+  .details-sec h4, .details-sec summary { margin: 0 0 5px; font-size: 15px; font-weight: 600; }
+  .details-sec summary { cursor: pointer; }
+  .details-sec p { margin: 0 0 6px; color: var(--text); overflow-wrap: anywhere; user-select: text; }
+  .details-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 13px; }
+  .details-row span:first-child { font-family: Consolas, monospace; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+  .details-row span:last-child { color: var(--muted); flex-shrink: 0; }
 
-  /* Crash & Co-op Bug Reporting */
-  .banner.crash {
-    background: #33191b; border-color: #7a3439;
+  /* Get mods */
+  .modal.catalog {
+    width: min(780px, 100%); height: min(600px, 100%); min-width: min(480px, 100%); min-height: min(320px, 100%);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  .banner.crash .banner-text { color: #ffb3b3; }
-  .crash-privacy-box {
-    background: #121a21; border: 1px solid #284257; border-radius: 5px;
-    padding: 11px 13px; margin-bottom: 12px; font-size: 12px; line-height: 1.5; color: #c9d8e6;
-  }
-  .crash-privacy-box h4 {
-    margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.4px; color: #8fd0ff;
-  }
-  .crash-privacy-box ul {
-    margin: 4px 0 6px 18px; padding: 0;
-  }
-  .crash-privacy-box li { margin-bottom: 3px; }
-  .crash-form-grid {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;
-  }
-  .crash-field label {
-    display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
-    color: var(--muted); margin-bottom: 4px;
-  }
-  .crash-field select,
-  .crash-textarea {
-    width: 100%; background: var(--bg); color: var(--text);
-    border: 1px solid var(--btn-border); border-radius: 4px;
-    padding: 7px 9px; font-family: inherit; font-size: 12.5px; outline: none;
-  }
-  .crash-textarea {
-    min-height: 64px; max-height: 140px; resize: vertical; user-select: text;
-  }
-  .crash-field select:focus,
-  .crash-textarea:focus { border-color: var(--on-border); }
-  .crash-check-row {
-    display: flex; align-items: flex-start; gap: 8px;
-    font-size: 12px; color: var(--text); line-height: 1.45; cursor: pointer;
-    margin: 8px 0;
-  }
-  .crash-check-row input[type="checkbox"] {
-    width: auto; margin: 3px 0 0; cursor: pointer; accent-color: var(--primary-bg);
-  }
-  .crash-files-list {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
-    max-height: 150px; overflow-y: auto; padding: 4px 8px; margin-top: 6px;
-  }
-  .crash-file-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 5px 2px; border-bottom: 1px solid #1f252b; font-size: 11.5px;
-  }
-  .crash-file-row:last-child { border-bottom: none; }
-  .crash-file-name {
-    font-family: Consolas, monospace; color: var(--text);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .crash-file-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--muted); }
-  .crash-result-box {
-    background: var(--on-bg); border: 1px solid var(--on-border); color: var(--on-fg);
-    border-radius: 5px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; line-height: 1.45;
-  }
-  .crash-result-box.error {
-    background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-fg);
-  }
+  .catalog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; flex-shrink: 0; }
+  .modal .catalog-head h3 { margin: 0; }
+  .modal .catalog-intro { margin: 0 0 8px; }
+  .catalog-list { overflow-y: auto; flex: 1 1 auto; min-height: 100px; margin-bottom: 12px; padding-right: 8px; }
+  .catalog-card { padding: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+  .catalog-card + .catalog-card { border-top: 1px solid var(--line); }
+  .catalog-card-info { flex: 1; min-width: 0; }
+  .mod-title-row { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; }
+  .badge { font-size: 13px; color: var(--muted); }
+  .badge.warn { color: var(--warn); cursor: help; }
+  .catalog-desc { margin-top: 2px; font-size: 13.5px; }
+  .catalog-sub { margin-top: 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .catalog-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .catalog-custom-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-bottom: 14px; }
+  .modal .catalog-custom-row input { margin-bottom: 0; flex: 1; min-width: 0; }
+  .catalog-custom-row .btn { height: 36px; }
+
+  /* Crash & co-op bug reports */
+  .crash-privacy-box { margin-bottom: 16px; font-size: 13.5px; line-height: 1.5; }
+  .crash-privacy-box h4 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .crash-privacy-box ul { margin: 0 0 0 18px; padding: 0; }
+  .crash-privacy-box li { margin-bottom: 4px; }
+  .crash-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .crash-field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .crash-field select { width: 100%; height: 36px; }
+  .crash-textarea { min-height: 64px; max-height: 140px; margin-bottom: 0; resize: vertical; }
+  .crash-check-row { display: flex; align-items: flex-start; gap: 9px; font-size: 13.5px; cursor: pointer; margin: 10px 0; }
+  .crash-check-row input { width: 16px; height: 16px; margin: 2px 0 0; flex-shrink: 0; cursor: pointer; accent-color: var(--key); }
+  .crash-files-list { max-height: 150px; overflow-y: auto; }
+  .crash-file-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px; }
+  .crash-file-name { font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crash-file-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--muted); }
+  .crash-result-box { padding: 10px 12px; margin-bottom: 12px; border-radius: 7px; background: var(--fill); font-size: 13.5px; user-select: text; }
+  .crash-result-box.error { color: var(--warn); }
   .crash-result-box.hidden { display: none; }
-  select.lang-select {
-    background: var(--btn-bg); color: var(--muted);
-    border: 1px solid var(--btn-border); border-radius: 4px;
-    padding: 2px 6px; font-family: inherit; font-size: 11px; font-weight: 600;
-    cursor: pointer; outline: none;
-  }
-  select.lang-select:hover { color: var(--text); background: var(--btn-hover); }
 </style>
 </head>
 <body>
@@ -615,38 +352,26 @@
   <!-- Header -->
   <header class="header">
     <div class="brand">
-      <h1 id="gameTitle">GRAVITEAM TACTICS: MIUS-FRONT</h1>
+      <h1 id="gameTitle">Mius-Front</h1>
       <div class="brand-sub">
-        <span data-i18n="brand_sub">Mod Manager</span>
-        <span>•</span>
+        <span data-i18n="brand_sub">Graviteam Tactics mod manager</span>
         <button class="game-path-btn" id="btnPickGame" data-i18n-title="pick_game_tooltip" title="Click to change game folder">Detecting game folder...</button>
       </div>
     </div>
     <div class="header-right">
       <div class="status-pill" id="gameStatusPill">
-        <span class="status-dot"></span>
         <span id="gameStatusText">READY</span>
       </div>
       <button class="btn danger sm" id="btnForceStop" style="display:none" data-i18n="btn_force_stop" data-i18n-title="btn_force_stop_title" title="Force-terminate hung starter_x64.exe / bridge process">Force Stop</button>
-      <button class="btn primary" id="btnLaunch" data-i18n-title="btn_play_title" title="Launch via Steam (or starter_x64.exe)">&#9654; <span data-i18n="btn_play">PLAY</span></button>
+      <button class="btn primary" id="btnLaunch" data-i18n-title="btn_play_title" title="Launch via Steam (or starter_x64.exe)"><span data-i18n="btn_play">Play</span></button>
     </div>
   </header>
 
   <!-- Toolbar -->
   <div class="toolbar">
+    <div id="countTop"></div>
     <div class="toolbar-group">
-      <button class="btn primary" id="btnGetMods" data-i18n="btn_get_mods" data-i18n-title="btn_get_mods_title" title="Install or update mods directly from GitHub Releases">Get Mods</button>
       <button class="btn info" id="btnUpdateAll" style="display:none" title="Update all mods with available GitHub releases">Update All</button>
-      <div class="menu-wrap">
-        <button class="btn" id="btnAdd" data-menu="addMenu" aria-haspopup="menu" aria-expanded="false"><span data-i18n="btn_add">+ Add</span> &#9662;</button>
-        <div class="menu" id="addMenu" role="menu">
-          <button class="menu-item" role="menuitem" id="btnAddArchive" data-i18n="btn_add_archive">From archive (.gt3ext, .zip)...</button>
-          <button class="menu-item" role="menuitem" id="btnAddFolder" data-i18n="btn_add_folder">From folder...</button>
-        </div>
-      </div>
-      <button class="btn" id="btnRefresh" data-i18n-title="btn_refresh_title" title="Refresh mod list and check for updates">&#8635;</button>
-    </div>
-    <div class="toolbar-group">
       <div class="menu-wrap">
         <button class="btn" id="btnPresets" data-menu="presetMenu" aria-haspopup="menu" aria-expanded="false" data-i18n-title="preset_select_title" title="Switch mod preset"><span id="presetLabel">Presets</span> &#9662;</button>
         <div class="menu right" id="presetMenu" role="menu">
@@ -655,10 +380,21 @@
           <button class="menu-item" role="menuitem" id="btnSavePreset" data-i18n="btn_save_preset" data-i18n-title="btn_save_preset_title" title="Save current enabled mods as a preset">Save current mods as preset...</button>
         </div>
       </div>
+      <div class="menu-wrap">
+        <button class="btn" id="btnAdd" data-menu="addMenu" aria-haspopup="menu" aria-expanded="false"><span data-i18n="btn_add">+ Add</span> &#9662;</button>
+        <div class="menu" id="addMenu" role="menu">
+          <button class="menu-item" role="menuitem" id="btnAddArchive" data-i18n="btn_add_archive">From archive (.gt3ext, .zip)...</button>
+          <button class="menu-item" role="menuitem" id="btnAddFolder" data-i18n="btn_add_folder">From folder...</button>
+          <div class="menu-sep"></div>
+          <div class="menu-note" data-i18n="add_drop_hint"></div>
+        </div>
+      </div>
+      <button class="btn" id="btnGetMods" data-i18n="btn_get_mods" data-i18n-title="btn_get_mods_title" title="Install or update mods directly from GitHub Releases">Get mods</button>
       <button class="btn" id="btnSettings" data-i18n="btn_settings" data-i18n-title="btn_settings_title" title="Configure game &amp; mod storage folders">Settings</button>
       <div class="menu-wrap">
         <button class="btn" id="btnMore" data-menu="moreMenu" aria-haspopup="menu" aria-expanded="false" data-i18n-title="btn_more_title" title="More actions">&#8943;</button>
         <div class="menu right" id="moreMenu" role="menu">
+          <button class="menu-item" role="menuitem" id="btnRefresh" data-i18n="btn_refresh_title">Refresh mod list and check for updates</button>
           <button class="menu-item" role="menuitem" id="btnVanilla" data-i18n="btn_vanilla" data-i18n-title="btn_vanilla_title" title="Disable all mods and restore clean vanilla paths.cfgpack">Turn off all mods (vanilla)</button>
           <button class="menu-item" role="menuitem" id="btnReportBug" data-i18n="btn_report_bug" data-i18n-title="btn_report_bug_title" title="Send a privacy-scrubbed crash, Co-op desync, or bug report (opt-in)">Report Bug</button>
         </div>
@@ -717,12 +453,6 @@
   </div>
   </div>
 
-  <!-- List Header -->
-  <div class="list-header">
-    <span data-i18n="list_header_title">MODS  (DROP .GT3EXT / .ZIP / FOLDER ANYWHERE)</span>
-    <span class="list-header-right" id="countTop">0 enabled / 0 total</span>
-  </div>
-
   <!-- Mod List -->
   <main class="mod-list" id="modList"></main>
 
@@ -731,7 +461,7 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.12.1</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.13.0</button>
     </div>
   </footer>
 </div>
@@ -810,6 +540,18 @@
 
       <div class="settings-section">
         <div class="settings-label">
+          <span data-i18n="settings_theme_label">Appearance</span>
+        </div>
+        <div class="settings-btns">
+          <select id="settingsThemeSelect" aria-label="Appearance">
+            <option value="dark" data-i18n="theme_dark">Dark</option>
+            <option value="light" data-i18n="theme_light">Light</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-label">
           <span data-i18n="settings_game_label">GAME INSTALLATION FOLDER</span>
         </div>
         <div class="settings-path" id="setGamePath">—</div>
@@ -822,7 +564,7 @@
       <div class="settings-section">
         <div class="settings-label">
           <span data-i18n="settings_store_label">MOD STORAGE &amp; STAGING FOLDER</span>
-          <span id="setStoreSize" style="font-family:Consolas,monospace;color:var(--dim)"></span>
+          <span id="setStoreSize"></span>
         </div>
         <div class="settings-path" id="setStorePath">—</div>
         <div class="settings-hint" data-i18n-html="settings_store_hint">
@@ -839,7 +581,7 @@
       <div class="settings-section">
         <div class="settings-label">
           <span data-i18n="settings_merge_label">ADDON TABLE AUTO-MERGER</span>
-          <span id="setMergeStatus" style="font-family:Consolas,monospace;color:var(--on-fg)"></span>
+          <span id="setMergeStatus"></span>
         </div>
         <div class="settings-hint" data-i18n-html="settings_merge_hint">
           Automatically 3-way merges overlapping config tables (<code>ui_params</code>, <code>qbattle</code>, <code>common_res_mod</code>, <code>ammo</code>, <code>div_units_*</code>, etc.) into a virtual compatibility patch (<code>_gtmf_merged</code>) so multiple vehicle &amp; unit mods work together.
@@ -852,7 +594,7 @@
       <div class="settings-section">
         <div class="settings-label">
           <span data-i18n="settings_plugin_label">UNIVERSAL PLUGIN LOADER (DBGHELP.DLL)</span>
-          <span id="setPluginStatus" style="font-family:Consolas,monospace;color:var(--dim)">Standby</span>
+          <span id="setPluginStatus">Standby</span>
         </div>
         <div class="settings-hint" style="margin-bottom:0" data-i18n-html="settings_plugin_hint">
           Automatically deploys an engine-agnostic <code>dbghelp.dll</code> loader whenever any <b>PLUGIN</b> mod (<code>gtmf_plugins/</code>) is enabled, and removes it automatically when none are active. Zero conflict with <code>gtmf-coop</code> or <code>gtmf-trench-dig</code>.
@@ -862,7 +604,7 @@
       <div class="settings-section">
         <div class="settings-label">
           <span data-i18n="settings_crash_label">CRASH &amp; CO-OP BUG REPORTING (OPT-IN)</span>
-          <span id="setCrashOptInStatus" style="font-family:Consolas,monospace;color:var(--dim)">Ask First</span>
+          <span id="setCrashOptInStatus">Ask First</span>
         </div>
         <div class="settings-hint" data-i18n="settings_crash_hint">
           Optional diagnostic reporting for game crashes and Co-op desyncs. Nothing is ever sent automatically or in the background; Windows usernames, computer names, IPs, Steam IDs, and running process lists are stripped before any file leaves your PC.
@@ -929,10 +671,10 @@
         <span id="crashMinidumpLabel">Include binary crash minidump (optional — binary memory dumps cannot be text-scrubbed)</span>
       </label>
 
-      <div class="settings-section" style="margin-bottom:10px;padding:10px 12px">
+      <div class="settings-section">
         <div class="settings-label" style="margin-bottom:2px">
           <span data-i18n="crash_files_label">FILES INCLUDED IN THIS REPORT</span>
-          <span id="crashBundleSummary" style="font-family:Consolas,monospace;color:var(--dim)" data-i18n="crash_files_loading">Loading...</span>
+          <span id="crashBundleSummary" data-i18n="crash_files_loading">Loading...</span>
         </div>
         <div class="crash-files-list" id="crashFilesList"></div>
       </div>
@@ -977,10 +719,11 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.12.1",
+  app_version: "1.13.0",
   language: "auto",
+  theme: document.documentElement.classList.contains("light") ? "light" : "dark", // set by the host before first paint
   detected_language: "en",
-  game_title: "GRAVITEAM TACTICS: MIUS-FRONT",
+  game_title: "Graviteam Tactics: Mius-Front",
   game_dir: "",
   store_dir: "",
   default_store_dir: "",
@@ -1114,7 +857,7 @@ function showToast(msg, kind) {
 
 function setStatus(msg, kind = "info") {
   const el = document.getElementById("statusMsg");
-  el.textContent = msg || "Ready.";
+  el.textContent = msg || t("status_ready");
   el.className = "footer-msg" + (kind === "ok" ? " ok" : kind === "warn" ? " warn" : kind === "error" ? " error" : "");
   // The progress bar already covers routine download messages
   const progressShown = kind === "info" && !!(state.catalog && state.catalog.installing);
@@ -1333,7 +1076,12 @@ function render() {
   const busy = locked || catState.installing || catState.batch_updating || !!activeJob;
   const updatableMods = (state.mods || []).filter((m) => m.update_available && m.update_repo);
 
-  document.getElementById("gameTitle").textContent = (state.game_title || "GRAVITEAM TACTICS: MIUS-FRONT").toUpperCase();
+  document.documentElement.classList.toggle("light", state.theme === "light");
+  const themeSel = document.getElementById("settingsThemeSelect");
+  themeSel.value = state.theme === "light" ? "light" : "dark";
+  themeSel.setAttribute("aria-label", t("settings_theme_label"));
+
+  document.getElementById("gameTitle").textContent = (state.game_title || "Mius-Front").replace(/^Graviteam Tactics:\s*/i, "");
   const pathBtn = document.getElementById("btnPickGame");
   pathBtn.textContent = state.game_dir || t("select_game_folder");
   pathBtn.title = state.game_dir ? t("pick_game_switch_tooltip", { dir: state.game_dir }) : t("pick_game_tooltip");
@@ -1369,7 +1117,7 @@ function render() {
   renderPresets(busy);
 
   // Auto-update banner + footer version + Settings modal fields
-  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.12.1");
+  document.getElementById("btnVersionCheck").textContent = "v" + (state.app_version || "1.13.0");
   document.getElementById("setGamePath").textContent = state.game_dir || t("settings_not_selected");
   document.getElementById("setStorePath").textContent = state.store_dir || "—";
   document.getElementById("setStoreSize").textContent = formatBytes(state.store_size_bytes || 0);
@@ -1469,7 +1217,10 @@ function render() {
   // Counters
   const total = state.mods.length;
   const enabledCount = state.mods.filter((m) => m.enabled).length;
-  document.getElementById("countTop").textContent = t("count_top", { enabled: enabledCount, total });
+  const offCount = total - enabledCount;
+  document.getElementById("countTop").innerHTML = total === 0 ? "" :
+    escapeHtml(t(enabledCount === 1 ? "count_on_one" : "count_on", { n: enabledCount })) +
+    (offCount > 0 ? `<span>${escapeHtml(t("count_off", { n: offCount }))}</span>` : "");
 
   // Mod list
   endReorder();
@@ -1506,7 +1257,7 @@ function render() {
   // Order only matters for mods that ship an addon folder, so the rest get their own section
   const addons = state.mods.filter(isAddonMod);
   const others = state.mods.filter((m) => !isAddonMod(m));
-  const sectionHead = (title, hint) => `<div class="section-head">${escapeHtml(title)} <span>— ${escapeHtml(hint)}</span></div>`;
+  const sectionHead = (title, hint) => `<div class="section-head">${escapeHtml(title)}, ${escapeHtml(hint)}</div>`;
   let html = "";
   [...addons, ...others].forEach((m) => {
     const idx = addons.indexOf(m);
@@ -1515,52 +1266,44 @@ function render() {
     const misplaced = m.health === "misplaced";
     const outOfSync = misplaced || (m.enabled && m.health !== "ok");
     const missing = m.missing || [];
-    const cardCls = "mod-card" + (outOfSync || missing.length > 0 ? " warning" : m.enabled ? " enabled" : "");
-    const kindCls = m.kind === "dll" ? "dll" : m.kind === "plugin" ? "plugin" : m.kind === "hybrid" ? "hybrid" : "addon";
-    const kindLabel = t("kind_" + kindCls);
+    const problem = outOfSync || missing.length > 0;
+    const cardCls = "mod-card" + (m.enabled ? " enabled" : "") + (problem ? " warning" : "");
 
-    let badges = `<span class="badge ${kindCls}">${escapeHtml(kindLabel)}</span>`;
-    if (m.load_rank > 0) {
-      badges += `<span class="badge rank">${escapeHtml(t("badge_load_rank", { n: m.load_rank }))}</span>`;
-    }
-    if (m.update_available && m.update_tag) {
-      badges += `<span class="badge update-avail" title="${escapeHtml(t("badge_update_avail_title", { tag: m.update_tag }))}">${escapeHtml(t("badge_update_avail", { tag: m.update_tag }))}</span>`;
-    }
-    if (outOfSync) {
-      const label = m.health === "missing_files" ? t("badge_missing_files") : t("badge_not_in_paths");
-      badges += `<span class="badge warn" title="${escapeHtml(t(misplaced ? "badge_misplaced_title" : "badge_health_title"))}">${escapeHtml(label)}</span>`;
-    }
-    if (missing.length > 0) {
-      const names = missing.join(", ");
-      badges += `<span class="badge names warn" title="${escapeHtml(t("badge_requires_title", { names }))}">${escapeHtml(t("badge_requires", { names }))}</span>`;
-    }
-    if (m.conflicts && m.conflicts.length > 0) {
-      const allMerged = m.conflicts.every((c) => c.auto_merged);
-      const winsAll = m.conflicts.every((c) => c.auto_merged || c.this_wins);
-      if (allMerged) {
-        const tip = m.conflicts.map((c) => {
-          const entries = c.shared_entries.slice(0, 8).join(", ") + (c.shared_entries.length > 8 ? " ..." : "");
-          const winner = c.this_wins ? t("tip_this_wins") : t("tip_other_wins", { other: c.other_mod_name });
-          return t("tip_auto_merged_line", { other: c.other_mod_name, entries, winner });
-        }).join("\n");
-        badges += `<span class="badge conflict-win" title="${escapeHtml(tip)}">${escapeHtml(t("badge_auto_merged"))}</span>`;
-      } else {
-        const tip = m.conflicts.map((c) => {
-          const verb = c.this_wins ? t("tip_overrides_verb") : t("tip_overridden_verb");
-          const entries = c.shared_entries.slice(0, 6).join(", ") + (c.shared_entries.length > 6 ? " ..." : "");
-          return t("tip_conflict_line", { verb, other: c.other_mod_name, entries });
-        }).join("\n");
-        const cls = winsAll ? "conflict-win" : "conflict-lose";
-        // Name who wins (or loses) right on the row; the details panel has the full story
-        const named = m.conflicts.filter((c) => !c.auto_merged && c.this_wins === winsAll).map((c) => c.other_mod_name);
-        const other = named[0] + (named.length > 1 ? ` +${named.length - 1}` : "");
-        badges += `<span class="badge names ${cls}" title="${escapeHtml(tip)}">${escapeHtml(t(winsAll ? "badge_overrides" : "badge_overridden", { other }))}</span>`;
+    // One line per mod: a problem if there is one, otherwise the version and how it shares files.
+    // The tooltip and the details panel have the full story.
+    let metaText = "";
+    let metaTip = "";
+    if (problem) {
+      const says = [];
+      const tips = [];
+      if (outOfSync) {
+        says.push(t(m.health === "missing_files" ? "badge_missing_files" : "badge_not_in_paths"));
+        tips.push(t(misplaced ? "badge_misplaced_title" : "badge_health_title"));
       }
+      if (missing.length > 0) {
+        const names = missing.join(", ");
+        says.push(t("badge_requires", { names }));
+        tips.push(t("badge_requires_title", { names }));
+      }
+      metaText = says.join(". ");
+      metaTip = tips.join("\n");
+    } else {
+      const parts = m.version ? [plainVersion(m.version)] : [];
+      if (m.conflicts && m.conflicts.length > 0) {
+        const allMerged = m.conflicts.every((c) => c.auto_merged);
+        const winsAll = m.conflicts.every((c) => c.auto_merged || c.this_wins);
+        const named = m.conflicts.filter((c) => allMerged || (!c.auto_merged && c.this_wins === winsAll)).map((c) => c.other_mod_name);
+        const other = named[0] + (named.length > 1 ? ` +${named.length - 1}` : "");
+        parts.push(t(allMerged ? "badge_auto_merged" : winsAll ? "badge_overrides" : "badge_overridden", { other }));
+        metaTip = m.conflicts.map((c) => {
+          const entries = c.shared_entries.slice(0, 8).join(", ") + (c.shared_entries.length > 8 ? " ..." : "");
+          return c.auto_merged
+            ? t("tip_auto_merged_line", { other: c.other_mod_name, entries, winner: c.this_wins ? t("tip_this_wins") : t("tip_other_wins", { other: c.other_mod_name }) })
+            : t("tip_conflict_line", { verb: t(c.this_wins ? "tip_overrides_verb" : "tip_overridden_verb"), other: c.other_mod_name, entries });
+        }).join("\n");
+      }
+      metaText = parts.join(", ") || t("kind_" + (m.kind || "addon"));
     }
-
-    const parts = [];
-    if (m.authors) parts.push(m.authors);
-    if (m.version) parts.push(m.version);
 
     const repairBtn = outOfSync
       ? `<button class="btn warn sm" data-act="repair" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>${escapeHtml(t("btn_repair"))}</button>`
@@ -1568,33 +1311,33 @@ function render() {
 
     const isUpdatingThis = catState.installing && m.update_repo && catState.installing_repo.toLowerCase() === m.update_repo.toLowerCase();
     const updateBtn = m.update_available && m.update_repo
-      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" ${busy ? "disabled" : ""}>${escapeHtml(isUpdatingThis ? t("btn_updating_single") : t("btn_update"))}</button>`
+      ? `<button class="btn info sm" data-act="update" data-id="${escapeHtml(m.id)}" data-repo="${escapeHtml(m.update_repo)}" title="${escapeHtml(t("badge_update_avail_title", { tag: m.update_tag || "" }))}" ${busy ? "disabled" : ""}>${escapeHtml(isUpdatingThis ? t("btn_updating_single") : t("catalog_update_to", { tag: plainVersion(m.update_tag || "") }))}</button>`
       : "";
 
     const moveBtn = (act, title, glyph, off) =>
-      `<button class="btn icon" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" data-act="${act}" data-id="${escapeHtml(m.id)}" ${busy || off ? "disabled" : ""}>${glyph}</button>`;
+      `<button class="btn icon quiet" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" data-act="${act}" data-id="${escapeHtml(m.id)}" ${busy || off ? "disabled" : ""}>${glyph}</button>`;
     const moveBtns = idx < 0 ? "" :
       moveBtn("up", t("btn_move_up_title"), "&#9650;", idx === 0) +
       moveBtn("down", t("btn_move_down_title"), "&#9660;", idx === addons.length - 1);
 
     html += `
       <div class="${cardCls}" data-card="${escapeHtml(m.id)}" ${idx >= 0 ? "data-addon" : ""}>
-        <div class="drag-grip ${idx < 0 || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#8942;&#8942;</div>
-        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}"
-          role="switch" aria-checked="${!!m.enabled}" aria-label="${escapeHtml(m.name)}" title="${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}" ${busy ? "disabled" : ""}></button>
+        <div class="lead">
+          <span class="rank">${m.load_rank > 0 ? m.load_rank : ""}</span>
+          <div class="drag-grip ${idx < 0 || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#10303;</div>
+        </div>
         <div class="mod-info" data-details="${escapeHtml(m.id)}">
-          <div class="mod-title-row">
-            <span class="mod-name" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</span>
-            ${badges}
-          </div>
-          <div class="mod-meta">${escapeHtml(parts.join("  •  "))}</div>
+          <span class="mod-name" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</span>
+          <div class="mod-meta" title="${escapeHtml(metaTip)}">${escapeHtml(metaText)}</div>
         </div>
         <div class="mod-actions">
+          ${moveBtns}
+          <button class="btn sm quiet" data-act="details" data-id="${escapeHtml(m.id)}" aria-label="${escapeHtml(t("btn_details") + ": " + m.name)}">${escapeHtml(t("btn_details"))}</button>
           ${updateBtn}
           ${repairBtn}
-          ${moveBtns}
-          <button class="btn sm" data-act="details" data-id="${escapeHtml(m.id)}" aria-label="${escapeHtml(t("btn_details") + ": " + m.name)}">${escapeHtml(t("btn_details"))}</button>
         </div>
+        <button class="toggle-pill ${m.enabled ? "on" : ""}" data-act="toggle" data-id="${escapeHtml(m.id)}"
+          role="switch" aria-checked="${!!m.enabled}" aria-label="${escapeHtml(m.name)}" title="${escapeHtml(m.enabled ? t("toggle_on") : t("toggle_off"))}" ${busy ? "disabled" : ""}></button>
       </div>`;
   });
   list.innerHTML = html;
@@ -1608,6 +1351,8 @@ function render() {
     }
   }
 }
+
+const plainVersion = (v) => String(v).replace(/^v(?=\d)/i, "");
 
 let keepFocus = null; // list button to refocus once it is enabled again
 
@@ -1718,7 +1463,7 @@ function renderCatalog(locked, busy, updatableMods) {
     if (isBusyThis) {
       actionBtn = `<button class="btn primary sm" disabled>${escapeHtml(t("catalog_installing"))}</button>`;
     } else if (c.installed && c.update_available) {
-      actionBtn = `<button class="btn warn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>${escapeHtml(t("catalog_update_to", { tag: c.latest_tag }))}</button>`;
+      actionBtn = `<button class="btn primary sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""}>${escapeHtml(t("catalog_update_to", { tag: plainVersion(c.latest_tag) }))}</button>`;
     } else if (c.installed) {
       actionBtn = `<span class="badge conflict-win">${escapeHtml(t("catalog_installed"))}</span>
         <button class="btn sm" data-gh-install="${escapeHtml(c.repo)}" data-gh-id="${escapeHtml(c.id)}" ${disabledAll ? "disabled" : ""} title="${escapeHtml(t("catalog_reinstall_title"))}">${escapeHtml(t("catalog_reinstall"))}</button>`;
@@ -1889,6 +1634,9 @@ document.getElementById("footerLangSelect").addEventListener("change", (e) => {
 });
 document.getElementById("settingsLangSelect").addEventListener("change", (e) => {
   post({ cmd: "set_language", lang: e.target.value });
+});
+document.getElementById("settingsThemeSelect").addEventListener("change", (e) => {
+  post({ cmd: "set_theme", theme: e.target.value });
 });
 document.getElementById("btnAddArchive").onclick = () => post({ cmd: "add_archive" });
 document.getElementById("btnAddFolder").onclick = () => post({ cmd: "add_folder" });

@@ -26,7 +26,7 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
 
 ## What It Supports
 
-- **1-Click GitHub Mod Installer & Updater (`Get Mods`)**
+- **1-Click GitHub Mod Installer & Updater (`Get mods`)**
   - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2`, `gtmf-gore-mod` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
   - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
   - Shows live download progress, with **Cancel** at any time.
@@ -37,9 +37,9 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - Generates GRAVITECH3 binary `data/paths.cfgpack` deterministically from an immutable vanilla backup and round-trip verifies the binary before atomic replacement.
   - **Load Order** — drag addons by their grip, or use `▲` / `▼`; top-most enabled addon receives highest override priority.
   - **Automatic 3-Way Table Auto-Merger (`_gtmf_merged`)** — when 2+ enabled addons edit the same GRAVITECH3 binary config table (`ui_params`, `qbattle`, `common_res_mod`, `ammo`, `ostovs`, `div_units_*`, `parts`, `sfx`), automatically performs a 3-way merge against vanilla into a virtual top-priority compatibility patch so multiple custom tank & unit mods work together out of the box (with higher load order winning tie-breaks).
-  - **`.flatdata` (`AZP3`) Conflict Inspector** — shows `AUTO-MERGED`, `OVERRIDES`, or `OVERRIDDEN` badges with hover tooltips listing exact shared tables.
+  - **`.flatdata` (`AZP3`) Conflict Inspector** — each mod's line says "merged with", "overrides" or "overridden by", with hover tooltips listing exact shared tables.
 - **Universal Plugin Loader (`gtmf_plugins/` + `sdk/gtmf_plugin_api.h`)**
-  - Run unlimited native code/plugin mods (`PLUGIN` badge) simultaneously with zero proxy-DLL slot collisions.
+  - Run unlimited native code/plugin mods (plugins) simultaneously with zero proxy-DLL slot collisions.
   - Automatically deploys an embedded, engine-hook-free `dbghelp.dll` loader whenever any plugin mod is enabled, and removes it automatically when none are active (100% compatible alongside `gtmf-coop` and `gtmf-trench-dig`).
 - **Native DLL & Root-Overlay Mods**
   - Full support for DLL mods like [gtmf-coop](https://github.com/propst-design/gtmf-coop) (`dinput8.dll`), Trench Digging (`winmm.dll`), ReShade, and loose `data/` overrides.
@@ -49,6 +49,7 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
 - **Co-op disclaimer** — mods from outside our catalog have not been tested in co-op and may cause desyncs. The Mod Manager says so in their details, and in a notice while the co-op mod is on. Both players need the same mods in the same load order.
 - **Mod details** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or to open its folder, edit its settings files, or remove it.
 - **Presets & 1-Click Restore Vanilla**
+  - Dark and light appearance, chosen in **Settings**.
   - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click. The toolbar shows the active preset; delete presets with **✕** in the menu.
   - Choose **⋯ → Turn off all mods (vanilla)** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
 - **Settings & Custom Mod Storage**
