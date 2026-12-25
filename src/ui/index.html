@@ -345,6 +345,20 @@
   .crash-result-box { padding: 10px 12px; margin-bottom: 12px; border-radius: 7px; background: var(--fill); font-size: 13.5px; user-select: text; }
   .crash-result-box.error { color: var(--warn); }
   .crash-result-box.hidden { display: none; }
+
+  /* Mod list filter bar */
+  .mod-filter-bar {
+    display: none; align-items: center; gap: 8px; padding: 2px 16px 6px 28px; flex-shrink: 0;
+  }
+  .mod-filter-bar.active { display: flex; }
+  .mod-filter-bar input {
+    flex: 1; min-width: 140px; max-width: 300px; height: 30px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface); color: var(--text); font: inherit; font-size: 13px; outline: none; user-select: text;
+  }
+  .mod-filter-bar input:focus { border-color: var(--off); }
+  .mod-filter-bar select { height: 30px; font-size: 13px; }
+  .mod-filter-hint { margin-left: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -378,6 +392,8 @@
           <div class="preset-list" id="presetList"></div>
           <div class="menu-sep"></div>
           <button class="menu-item" role="menuitem" id="btnSavePreset" data-i18n="btn_save_preset" data-i18n-title="btn_save_preset_title" title="Save current enabled mods as a preset">Save current mods as preset...</button>
+          <button class="menu-item" role="menuitem" id="btnExportLoadout" data-i18n="btn_export_loadout" data-i18n-title="btn_export_loadout_title" title="Copy a shareable Co-op loadout code to clipboard">Copy Co-op loadout</button>
+          <button class="menu-item" role="menuitem" id="btnImportLoadout" data-i18n="btn_import_loadout" data-i18n-title="btn_import_loadout_title" title="Paste a Co-op loadout code to match mods and load order">Import loadout...</button>
         </div>
       </div>
       <div class="menu-wrap">
@@ -453,6 +469,19 @@
   </div>
   </div>
 
+  <!-- Mod List Filter -->
+  <div class="mod-filter-bar" id="modFilterBar">
+    <input type="text" id="modSearchInput" data-i18n-placeholder="filter_search_placeholder" placeholder="Filter mods by name or author...">
+    <select id="modKindFilter" aria-label="Filter by mod type">
+      <option value="all" data-i18n="filter_all">All</option>
+      <option value="enabled" data-i18n="filter_enabled">Enabled</option>
+      <option value="addon" data-i18n="filter_addons">Addons</option>
+      <option value="code" data-i18n="filter_code">Plugins &amp; DLLs</option>
+    </select>
+    <button class="btn sm" id="btnModFilterClear" style="display:none" data-i18n="filter_clear">Clear</button>
+    <span class="mod-filter-hint" id="modFilterHint" style="display:none" data-i18n="filter_reorder_hint">Clear filter to change load order</span>
+  </div>
+
   <!-- Mod List -->
   <main class="mod-list" id="modList"></main>
 
@@ -461,7 +490,7 @@
     <div class="footer-msg" id="statusMsg">Ready.</div>
     <div class="footer-right">
       <select class="lang-select" id="footerLangSelect" data-i18n-title="lang_select_title" title="Select interface language"></select>
-      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.13.0</button>
+      <button class="version-btn" id="btnVersionCheck" data-i18n-title="version_check_title" title="Click to check for updates">v1.14.0</button>
     </div>
   </footer>
 </div>
@@ -694,6 +723,30 @@
   </div>
 </div>
 
+<!-- Import Co-op Loadout Modal -->
+<div class="modal-backdrop" id="loadoutBackdrop">
+  <div class="modal wide" id="loadoutModal">
+    <h3 data-i18n="loadout_modal_title">Import Co-op Loadout</h3>
+    <p style="margin-bottom:10px" data-i18n="loadout_modal_intro">Paste a GTMF-LOADOUT-v1 code from your Co-op partner to match their enabled mods and exact load order.</p>
+    <div class="modal-scroll">
+      <div class="crash-field" style="margin-bottom:10px">
+        <label for="loadoutCodeInput" data-i18n="loadout_code_label">LOADOUT CODE</label>
+        <textarea class="crash-textarea" id="loadoutCodeInput" data-i18n-placeholder="loadout_code_placeholder" placeholder="GTMF-LOADOUT-v1:..."></textarea>
+      </div>
+      <div class="crash-field" style="margin-bottom:10px">
+        <label for="loadoutPresetInput" data-i18n="loadout_preset_label">SAVE AS PRESET (OPTIONAL)</label>
+        <input type="text" id="loadoutPresetInput" style="margin-bottom:0" data-i18n-placeholder="modal_preset_placeholder" placeholder="e.g. Co-op Night">
+      </div>
+      <div class="crash-result-box hidden" id="loadoutPreviewBox"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnLoadoutClose" data-i18n="modal_cancel">Cancel</button>
+      <button class="btn" id="btnLoadoutApplyInstalled" disabled data-i18n="loadout_apply_installed">Apply Installed</button>
+      <button class="btn primary" id="btnLoadoutInstallApply" disabled data-i18n="loadout_install_apply">Install Missing &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal -->
 <div class="modal-backdrop" id="modalBackdrop">
   <div class="modal">
@@ -719,7 +772,7 @@ const post = (msg) => {
 };
 
 let state = {
-  app_version: "1.13.0",
+  app_version: "1.14.0",
   language: "auto",
   theme: document.documentElement.classList.contains("light") ? "light" : "dark", // set by the host before first paint
   detected_language: "en",
@@ -1254,9 +1307,33 @@ function render() {
     return;
   }
 
+  // Autoload / filter bar
+  const filterBar = document.getElementById("modFilterBar");
+  const searchVal = (document.getElementById("modSearchInput").value || "").trim().toLowerCase();
+  const kindVal = document.getElementById("modKindFilter").value || "all";
+  const isFiltered = searchVal.length > 0 || kindVal !== "all";
+  filterBar.classList.toggle("active", total > 0);
+  document.getElementById("btnModFilterClear").style.display = isFiltered ? "inline-flex" : "none";
+  document.getElementById("modFilterHint").style.display = isFiltered ? "inline" : "none";
+
   // Order only matters for mods that ship an addon folder, so the rest get their own section
-  const addons = state.mods.filter(isAddonMod);
-  const others = state.mods.filter((m) => !isAddonMod(m));
+  const matchesFilter = (m) => {
+    if (kindVal === "enabled" && !m.enabled) return false;
+    if (kindVal === "addon" && !isAddonMod(m)) return false;
+    if (kindVal === "code" && isAddonMod(m)) return false;
+    if (searchVal) {
+      const hay = ((m.name || "") + " " + (m.authors || "") + " " + (m.id || "")).toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  };
+  const visibleMods = isFiltered ? state.mods.filter(matchesFilter) : state.mods;
+  const addons = visibleMods.filter(isAddonMod);
+  const others = visibleMods.filter((m) => !isAddonMod(m));
+  if (visibleMods.length === 0) {
+    list.innerHTML = `<div class="empty-state"><p>${escapeHtml(t("filter_no_matches"))}</p></div>`;
+    return;
+  }
   const sectionHead = (title, hint) => `<div class="section-head">${escapeHtml(title)}, ${escapeHtml(hint)}</div>`;
   let html = "";
   [...addons, ...others].forEach((m) => {
@@ -1316,7 +1393,7 @@ function render() {
 
     const moveBtn = (act, title, glyph, off) =>
       `<button class="btn icon quiet" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" data-act="${act}" data-id="${escapeHtml(m.id)}" ${busy || off ? "disabled" : ""}>${glyph}</button>`;
-    const moveBtns = idx < 0 ? "" :
+    const moveBtns = (idx < 0 || isFiltered) ? "" :
       moveBtn("up", t("btn_move_up_title"), "&#9650;", idx === 0) +
       moveBtn("down", t("btn_move_down_title"), "&#9660;", idx === addons.length - 1);
 
@@ -1324,7 +1401,7 @@ function render() {
       <div class="${cardCls}" data-card="${escapeHtml(m.id)}" ${idx >= 0 ? "data-addon" : ""}>
         <div class="lead">
           <span class="rank">${m.load_rank > 0 ? m.load_rank : ""}</span>
-          <div class="drag-grip ${idx < 0 || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#10303;</div>
+          <div class="drag-grip ${idx < 0 || isFiltered || addons.length < 2 || busy ? "off" : ""}" title="${escapeHtml(t("drag_title"))}" aria-hidden="true">&#10303;</div>
         </div>
         <div class="mod-info" data-details="${escapeHtml(m.id)}">
           <span class="mod-name" title="${escapeHtml(t("details_open_title"))}">${escapeHtml(m.name)}</span>
@@ -1834,6 +1911,83 @@ document.getElementById("btnVanilla").onclick = () => {
   });
 };
 
+document.getElementById("modSearchInput").addEventListener("input", () => render());
+document.getElementById("modKindFilter").addEventListener("change", () => render());
+document.getElementById("btnModFilterClear").addEventListener("click", () => {
+  document.getElementById("modSearchInput").value = "";
+  document.getElementById("modKindFilter").value = "all";
+  render();
+});
+
+document.getElementById("btnExportLoadout").onclick = () => {
+  const active = findActivePreset();
+  post({ cmd: "export_loadout", label: active ? active.name : "" });
+};
+
+let lastLoadoutPreview = null;
+function renderLoadoutPreview(data) {
+  lastLoadoutPreview = data;
+  const box = document.getElementById("loadoutPreviewBox");
+  const btnInst = document.getElementById("btnLoadoutApplyInstalled");
+  const btnFull = document.getElementById("btnLoadoutInstallApply");
+  if (!data) {
+    box.className = "crash-result-box hidden";
+    btnInst.disabled = true;
+    btnFull.disabled = true;
+    return;
+  }
+  if (!data.ok) {
+    box.className = "crash-result-box error";
+    box.textContent = data.error || "Invalid loadout code.";
+    btnInst.disabled = true;
+    btnFull.disabled = true;
+    return;
+  }
+  const m = data.matched || [];
+  const inst = data.missing_installable || [];
+  const man = data.missing_manual || [];
+  let lines = [];
+  if (data.name) lines.push(`<b>${escapeHtml(data.name)}</b>`);
+  lines.push(escapeHtml(t("loadout_summary_line", { matched: m.length, installable: inst.length, manual: man.length })));
+  if (m.length > 0) lines.push(`<br><b>${escapeHtml(t("loadout_ready_head"))}:</b> ` + m.map((x) => escapeHtml(x.name)).join(", "));
+  if (inst.length > 0) lines.push(`<br><b>${escapeHtml(t("loadout_github_head"))}:</b> ` + inst.map((x) => escapeHtml(x.name + " (" + x.repo + ")")).join(", "));
+  if (man.length > 0) lines.push(`<br><span style="color:var(--warn)"><b>${escapeHtml(t("loadout_manual_head"))}:</b> ` + man.map((x) => escapeHtml(x.name)).join(", ") + "</span>");
+  box.className = "crash-result-box";
+  box.innerHTML = lines.join("");
+  btnInst.disabled = m.length === 0 && data.total > 0;
+  btnFull.disabled = (m.length + inst.length) === 0 && data.total > 0;
+  btnFull.style.display = inst.length > 0 ? "" : "none";
+}
+
+document.getElementById("btnImportLoadout").onclick = () => {
+  document.getElementById("loadoutCodeInput").value = "";
+  document.getElementById("loadoutPresetInput").value = "";
+  renderLoadoutPreview(null);
+  document.getElementById("loadoutBackdrop").classList.add("active");
+  setTimeout(() => document.getElementById("loadoutCodeInput").focus(), 20);
+};
+document.getElementById("btnLoadoutClose").onclick = () => document.getElementById("loadoutBackdrop").classList.remove("active");
+document.getElementById("loadoutBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "loadoutBackdrop") document.getElementById("loadoutBackdrop").classList.remove("active");
+});
+document.getElementById("loadoutCodeInput").addEventListener("input", (e) => {
+  const raw = e.target.value.trim();
+  if (!raw) return renderLoadoutPreview(null);
+  post({ cmd: "preview_loadout", code: raw });
+});
+document.getElementById("btnLoadoutApplyInstalled").onclick = () => {
+  const code = document.getElementById("loadoutCodeInput").value.trim();
+  const preset = document.getElementById("loadoutPresetInput").value.trim();
+  document.getElementById("loadoutBackdrop").classList.remove("active");
+  post({ cmd: "apply_loadout", code, install_missing: false, preset_name: preset });
+};
+document.getElementById("btnLoadoutInstallApply").onclick = () => {
+  const code = document.getElementById("loadoutCodeInput").value.trim();
+  const preset = document.getElementById("loadoutPresetInput").value.trim();
+  document.getElementById("loadoutBackdrop").classList.remove("active");
+  post({ cmd: "apply_loadout", code, install_missing: true, preset_name: preset });
+};
+
 document.getElementById("btnSavePreset").onclick = () => {
   openModal({
     title: t("modal_preset_title"),
@@ -1958,6 +2112,8 @@ window.addEventListener("keydown", (e) => {
     closeModal();
   } else if (detailsId) {
     closeDetails();
+  } else if (document.getElementById("loadoutBackdrop").classList.contains("active")) {
+    document.getElementById("loadoutBackdrop").classList.remove("active");
   } else if (document.getElementById("crashBackdrop").classList.contains("active")) {
     document.getElementById("crashBackdrop").classList.remove("active");
   } else if (document.getElementById("settingsBackdrop").classList.contains("active")) {
@@ -2012,6 +2168,8 @@ if (window.chrome && window.chrome.webview) {
     } else if (msg.type === "import_duplicates" && msg.data) {
       duplicateQueue.push(...msg.data);
       showNextDuplicate();
+    } else if (msg.type === "loadout_preview" && msg.data) {
+      renderLoadoutPreview(msg.data);
     } else if (msg.type === "crash_preview" && msg.data) {
       renderCrashPreview(msg.data);
     } else if (msg.type === "crash_upload_result" && msg.data) {

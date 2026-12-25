@@ -1945,6 +1945,204 @@ void ModManager::delete_preset(const std::string& name) {
     save_state();
 }
 
+namespace {
+
+std::string base64url_encode(const std::string& in) {
+    static constexpr char kTbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    uint32_t val = 0;
+    int valb = -6;
+    for (uint8_t c : in) {
+        val = (val << 8) + c;
+        valb += 8;
+        while (valb >= 0) {
+            out.push_back(kTbl[(val >> valb) & 0x3F]);
+            valb -= 6;
+        }
+    }
+    if (valb > -6) out.push_back(kTbl[((val << 8) >> (valb + 8)) & 0x3F]);
+    return out;
+}
+
+std::string base64url_decode(const std::string& in) {
+    int T[256];
+    std::fill(std::begin(T), std::end(T), -1);
+    for (int i = 0; i < 26; ++i) {
+        T['A' + i] = i;
+        T['a' + i] = i + 26;
+    }
+    for (int i = 0; i < 10; ++i) T['0' + i] = i + 52;
+    T['-'] = 62; T['+'] = 62;
+    T['_'] = 63; T['/'] = 63;
+
+    std::string out;
+    out.reserve((in.size() * 3) / 4);
+    int val = 0, valb = -8;
+    for (uint8_t c : in) {
+        if (c == '=' || std::isspace(c)) continue;
+        int d = T[c];
+        if (d == -1) throw ModManagerError("Invalid character in loadout code.");
+        val = (val << 6) + d;
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<char>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::string ModManager::export_loadout_code(const std::string& label) const {
+    json arr = json::array();
+    for (const auto& m : mods_) {
+        if (!m.enabled) continue;
+        json item = {
+            {"id", m.id},
+            {"name", m.name},
+            {"kind", m.kind},
+        };
+        if (!m.source_repo.empty()) item["repo"] = m.source_repo;
+        std::string ver = !m.installed_tag.empty() ? m.installed_tag : m.version;
+        if (!ver.empty()) item["ver"] = ver;
+        arr.push_back(std::move(item));
+    }
+    json payload = {
+        {"v", 1},
+        {"mods", std::move(arr)},
+    };
+    if (!label.empty()) payload["name"] = label;
+    return "GTMF-LOADOUT-v1:" + base64url_encode(payload.dump());
+}
+
+LoadoutSpec ModManager::parse_loadout_code(const std::string& raw) {
+    std::string s;
+    s.reserve(raw.size());
+    for (char c : raw) {
+        if (!std::isspace(static_cast<unsigned char>(c))) s.push_back(c);
+    }
+    if (s.empty()) throw ModManagerError("Loadout code is empty.");
+
+    std::string json_str;
+    const std::string prefix = "GTMF-LOADOUT-v1:";
+    if (s.rfind(prefix, 0) == 0) {
+        json_str = base64url_decode(s.substr(prefix.size()));
+    } else if (raw.find('{') != std::string::npos) {
+        json_str = raw;
+    } else {
+        throw ModManagerError("Unrecognized loadout code format (expected GTMF-LOADOUT-v1:...).");
+    }
+
+    json j;
+    try {
+        j = json::parse(json_str);
+    } catch (const std::exception& ex) {
+        throw ModManagerError(std::string("Corrupt loadout code: ") + ex.what());
+    }
+    if (!j.is_object() || !j.contains("mods") || !j["mods"].is_array()) {
+        throw ModManagerError("Loadout code is missing the 'mods' list.");
+    }
+    int ver = j.value("v", 1);
+    if (ver != 1) {
+        throw ModManagerError("Unsupported loadout format version: " + std::to_string(ver));
+    }
+
+    LoadoutSpec spec;
+    spec.name = j.value("name", "");
+    for (const auto& item : j["mods"]) {
+        if (!item.is_object()) continue;
+        LoadoutEntry e;
+        e.id          = item.value("id", "");
+        e.name        = item.value("name", e.id);
+        e.kind        = item.value("kind", "addon");
+        e.source_repo = item.value("repo", "");
+        e.version     = item.value("ver", "");
+        if (e.id.empty() && e.name.empty() && e.source_repo.empty()) {
+            throw ModManagerError("Loadout contains an empty mod entry.");
+        }
+        spec.mods.push_back(std::move(e));
+    }
+    return spec;
+}
+
+LoadoutDiff ModManager::analyze_loadout(const LoadoutSpec& spec) const {
+    LoadoutDiff diff;
+    std::unordered_set<std::string> seen;
+    for (const auto& e : spec.mods) {
+        const ModRecord* match = nullptr;
+        if (!e.id.empty()) {
+            for (const auto& m : mods_) {
+                if (to_lower(m.id) == to_lower(e.id)) { match = &m; break; }
+            }
+        }
+        if (!match && !e.source_repo.empty()) {
+            for (const auto& m : mods_) {
+                if (!m.source_repo.empty() && to_lower(m.source_repo) == to_lower(e.source_repo)) {
+                    match = &m;
+                    break;
+                }
+            }
+        }
+        if (match) {
+            if (seen.insert(match->id).second) diff.matched_ids.push_back(match->id);
+        } else if (!e.source_repo.empty()) {
+            diff.missing_installable.push_back(e);
+        } else {
+            diff.missing_manual.push_back(e);
+        }
+    }
+    return diff;
+}
+
+std::vector<std::string> ModManager::apply_loadout_order(
+    const std::vector<std::string>& ordered_ids,
+    const std::string& save_as_preset
+) {
+    require_game_closed();
+    std::unordered_set<std::string> wanted(ordered_ids.begin(), ordered_ids.end());
+
+    // 1. Disable mods not in the loadout first to prevent DLL/file collisions
+    std::vector<std::string> to_disable;
+    for (const auto& m : mods_) {
+        if (m.enabled && !wanted.count(m.id)) to_disable.push_back(m.id);
+    }
+    for (const auto& id : to_disable) disable_mod(id);
+
+    // 2. Reorder mods so loadout entries sit at the top in exact order
+    std::vector<ModRecord> reordered;
+    std::unordered_set<std::string> placed;
+    for (const auto& id : ordered_ids) {
+        for (const auto& m : mods_) {
+            if (m.id == id && placed.insert(id).second) {
+                reordered.push_back(m);
+                break;
+            }
+        }
+    }
+    for (const auto& m : mods_) {
+        if (!placed.count(m.id)) reordered.push_back(m);
+    }
+    mods_ = std::move(reordered);
+    save_state();
+
+    // 3. Enable all matched mods in order
+    std::vector<std::string> missing;
+    for (const auto& id : ordered_ids) {
+        if (placed.count(id)) enable_mod(id);
+        else missing.push_back(id);
+    }
+    rebuild_paths_cfgpack();
+    sync_plugin_loader();
+    save_state();
+
+    if (!save_as_preset.empty()) {
+        save_preset(save_as_preset);
+    }
+    return missing;
+}
+
 std::unordered_map<std::string, std::vector<AddonConflictInfo>> ModManager::analyze_addon_conflicts() const {
     std::unordered_map<std::string, std::vector<AddonConflictInfo>> result;
 

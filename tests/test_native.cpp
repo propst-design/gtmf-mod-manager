@@ -1324,6 +1324,79 @@ int main() {
         std::cout << "  [PASS] Community package layouts, refusals, requirements, and repair of old imports\n";
     }
 
+    // Test 15: Shareable Co-op Loadout export, parse, analyze, and ordered apply
+    {
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+
+        // Host installs 2 addons + 1 plugin in order A, B, P
+        fs::path az = ws.root / "addon_a.zip";
+        write_zip(az, {
+            {"desc.addpack", make_desc("Addon A", "Auth", "addon_a", 100)},
+            {"shared/packed_data/a.flatdata", make_flatdata({{"ui_params", "config"}})},
+        });
+        fs::path bz = ws.root / "addon_b.zip";
+        write_zip(bz, {
+            {"desc.addpack", make_desc("Addon B", "Auth", "addon_b", 100)},
+            {"shared/packed_data/b.flatdata", make_flatdata({{"qbattle", "config"}})},
+        });
+        fs::path pz = ws.root / "plug_p.zip";
+        write_zip(pz, {
+            {"gtmf_mod.json", {'{','"','i','d','"',':','"','p','l','u','g','_','p','"',',','"','k','i','n','d','"',':','"','p','l','u','g','i','n','"','}'}},
+            {"plug_p.dll", {'P'}},
+        });
+
+        auto ra = mm.install_or_update_from_github(az, "addon_a", "propst-design/addon-a", "v1.0.0", "Addon A", "Auth", true);
+        auto rb = mm.install_or_update_from_github(bz, "addon_b", "propst-design/addon-b", "v1.1.0", "Addon B", "Auth", true);
+        auto rp = mm.import_mod(pz, true);
+        CHECK(mm.mods().size() == 3);
+
+        std::string code = mm.export_loadout_code("Co-op Night");
+        CHECK(code.rfind("GTMF-LOADOUT-v1:", 0) == 0);
+        // Must never leak local workspace paths
+        CHECK(code.find(ws.root.u8string()) == std::string::npos);
+
+        // Parse with surrounding whitespace/newlines and raw JSON fallback
+        auto spec = ModManager::parse_loadout_code("\n  " + code + " \r\n");
+        CHECK(spec.name == "Co-op Night");
+        CHECK(spec.mods.size() == 3);
+        CHECK(spec.mods[0].id == ra.id && spec.mods[0].source_repo == "propst-design/addon-a");
+
+        bool threw_bad = false;
+        try { ModManager::parse_loadout_code("GTMF-LOADOUT-v1:!!!bad!!!"); } catch (const ModManagerError&) { threw_bad = true; }
+        CHECK(threw_bad);
+
+        // Client has addon_b (under different local id), addon_a via GitHub missing, and plug_p missing manual
+        TempWorkspace ws2;
+        fs::path gd2 = ws2.root / "game";
+        fs::path st2 = ws2.root / "store";
+        write_bytes(gd2 / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd2 / "starter_x64.exe", "EXE");
+        ModManager mm2(gd2, st2, []() { return std::vector<std::string>{}; });
+        auto rb2 = mm2.install_or_update_from_github(bz, "custom_b_id", "propst-design/addon-b", "v1.1.0", "Addon B", "Auth", false);
+
+        auto diff = mm2.analyze_loadout(spec);
+        CHECK(diff.matched_ids.size() == 1 && diff.matched_ids[0] == rb2.id); // matched by source_repo!
+        CHECK(diff.missing_installable.size() == 1 && diff.missing_installable[0].source_repo == "propst-design/addon-a");
+        CHECK(diff.missing_manual.size() == 1 && diff.missing_manual[0].id == rp.id);
+
+        // Install missing addon_a, then apply_loadout_order in reverse order (B then A) + save preset
+        auto ra2 = mm2.install_or_update_from_github(az, "addon_a", "propst-design/addon-a", "v1.0.0", "Addon A", "Auth", false);
+        auto unfound = mm2.apply_loadout_order({rb2.id, ra2.id}, "Synced Co-op");
+        CHECK(unfound.empty());
+        CHECK(mm2.mods().size() == 2);
+        CHECK(mm2.mods()[0].id == rb2.id && mm2.mods()[0].enabled);
+        CHECK(mm2.mods()[1].id == ra2.id && mm2.mods()[1].enabled);
+        CHECK(mm2.presets().size() == 1 && mm2.presets()[0].name == "Synced Co-op");
+
+        std::cout << "  [PASS] Shareable Co-op Loadout export, parse, analyze, and ordered apply\n";
+    }
+
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
 }

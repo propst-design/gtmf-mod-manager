@@ -83,6 +83,25 @@ struct PresetRecord {
     std::vector<std::string> enabled_ids; // in priority order
 };
 
+struct LoadoutEntry {
+    std::string id;
+    std::string name;
+    std::string kind;
+    std::string source_repo;
+    std::string version;
+};
+
+struct LoadoutSpec {
+    std::string name;
+    std::vector<LoadoutEntry> mods;
+};
+
+struct LoadoutDiff {
+    std::vector<std::string> matched_ids;
+    std::vector<LoadoutEntry> missing_installable;
+    std::vector<LoadoutEntry> missing_manual;
+};
+
 struct AddonConflictInfo {
     std::string other_mod_id;
     std::string other_mod_name;
@@ -168,10 +187,15 @@ public:
     bool move_mod_before(const std::string& mod_id, const std::string& before_id);
     int disable_all_mods(); // 1-click Restore Vanilla
 
-    // Presets
+    // Presets & Shareable Co-op Loadouts
     void save_preset(const std::string& name);
     std::vector<std::string> apply_preset(const std::string& name); // returns preset mod ids that are no longer installed
     void delete_preset(const std::string& name);
+
+    std::string export_loadout_code(const std::string& label = "") const;
+    static LoadoutSpec parse_loadout_code(const std::string& raw);
+    LoadoutDiff analyze_loadout(const LoadoutSpec& spec) const;
+    std::vector<std::string> apply_loadout_order(const std::vector<std::string>& ordered_ids, const std::string& save_as_preset = "");
 
     // Cross-addon .flatdata (AZP3) table conflict analysis & auto-merger
     std::unordered_map<std::string, std::vector<AddonConflictInfo>> analyze_addon_conflicts() const;

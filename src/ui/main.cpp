@@ -477,6 +477,30 @@ struct AppHost {
     std::vector<std::string> batch_failed_names;
     std::string batch_last_error;
 
+    struct PendingLoadoutApply {
+        bool active = false;
+        gtmf::LoadoutSpec spec;
+        std::string preset_name;
+    } pending_loadout;
+
+    static void copy_utf8_to_clipboard(HWND owner, const std::string& text) {
+        if (!OpenClipboard(owner)) return;
+        EmptyClipboard();
+        std::wstring w = utf8_to_wide(text);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+        if (hMem) {
+            void* p = GlobalLock(hMem);
+            if (p) {
+                memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+                GlobalUnlock(hMem);
+                SetClipboardData(CF_UNICODETEXT, hMem);
+            } else {
+                GlobalFree(hMem);
+            }
+        }
+        CloseClipboard();
+    }
+
     void start_fetch_catalog(bool force) {
         if (catalog_loading.exchange(true)) return;
         if (!force && catalog_loaded_once.load()) {
@@ -719,6 +743,30 @@ struct AppHost {
             }
             batch_updating = false;
             batch_queue.clear();
+            if (pending_loadout.active) {
+                auto spec = std::move(pending_loadout.spec);
+                std::string pname = std::move(pending_loadout.preset_name);
+                pending_loadout.active = false;
+                Job job;
+                job.key = "job_applying_loadout";
+                job.work = [this, spec = std::move(spec), pname = std::move(pname)](gtmf::ModManager& m) -> JobDone {
+                    auto diff = m.analyze_loadout(spec);
+                    m.apply_loadout_order(diff.matched_ids, pname);
+                    size_t applied_n = diff.matched_ids.size();
+                    size_t manual_n = diff.missing_manual.size();
+                    return [this, applied_n, manual_n]() {
+                        if (manual_n == 0) {
+                            push_state_i18n("status_loadout_applied", {{"n", applied_n}},
+                                "Applied Co-op loadout (" + std::to_string(applied_n) + " mod(s) enabled in exact order).", "ok");
+                        } else {
+                            push_state_i18n("status_loadout_partial", {{"n", applied_n}, {"missing", manual_n}},
+                                "Applied " + std::to_string(applied_n) + " mod(s); " + std::to_string(manual_n) + " manual mod(s) still missing.", "warn");
+                        }
+                    };
+                };
+                enqueue_job(std::move(job));
+                return;
+            }
             if (batch_failed_names.empty()) {
                 push_state_i18n("status_batch_all_ok", {{"n", batch_succeeded}}, summary, kind);
             } else if (batch_succeeded > 0) {
@@ -1625,6 +1673,131 @@ struct AppHost {
                 enqueue_job(std::move(job));
             };
 
+            if (cmd == "export_loadout") {
+                std::string label = req.value("label", "");
+                Job job;
+                job.refresh = false;
+                job.work = [this, label](gtmf::ModManager& m) -> JobDone {
+                    std::string code = m.export_loadout_code(label);
+                    size_t n = 0;
+                    for (const auto& mod : m.mods()) if (mod.enabled) ++n;
+                    return [this, code, n]() {
+                        copy_utf8_to_clipboard(hwnd, code);
+                        json msg = {{"type", "loadout_exported"}, {"data", {{"code", code}, {"count", n}}}};
+                        if (webview) webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
+                        push_state_i18n("status_loadout_copied", {{"n", n}},
+                            "Copied Co-op loadout code (" + std::to_string(n) + " enabled mod(s)) to clipboard.", "ok");
+                    };
+                };
+                enqueue_job(std::move(job));
+                return;
+            }
+            if (cmd == "preview_loadout") {
+                std::string raw = req.value("code", "");
+                Job job;
+                job.refresh = false;
+                job.work = [this, raw](gtmf::ModManager& m) -> JobDone {
+                    json data;
+                    try {
+                        auto spec = gtmf::ModManager::parse_loadout_code(raw);
+                        auto diff = m.analyze_loadout(spec);
+                        json j_matched = json::array();
+                        for (const auto& id : diff.matched_ids) {
+                            j_matched.push_back({{"id", id}, {"name", m.get_mod(id).name}});
+                        }
+                        json j_inst = json::array();
+                        for (const auto& e : diff.missing_installable) {
+                            j_inst.push_back({{"id", e.id}, {"name", e.name}, {"repo", e.source_repo}, {"ver", e.version}});
+                        }
+                        json j_man = json::array();
+                        for (const auto& e : diff.missing_manual) {
+                            j_man.push_back({{"id", e.id}, {"name", e.name}, {"ver", e.version}});
+                        }
+                        data = {
+                            {"ok", true},
+                            {"name", spec.name},
+                            {"total", spec.mods.size()},
+                            {"matched", std::move(j_matched)},
+                            {"missing_installable", std::move(j_inst)},
+                            {"missing_manual", std::move(j_man)},
+                        };
+                    } catch (const std::exception& ex) {
+                        data = {{"ok", false}, {"error", ex.what()}};
+                    }
+                    return [this, data = std::move(data)]() {
+                        json msg = {{"type", "loadout_preview"}, {"data", data}};
+                        if (webview) webview->PostWebMessageAsJson(utf8_to_wide(msg.dump()).c_str());
+                    };
+                };
+                enqueue_job(std::move(job));
+                return;
+            }
+            if (cmd == "apply_loadout") {
+                std::string raw = req.value("code", "");
+                bool install_missing = req.value("install_missing", false);
+                std::string preset_name = req.value("preset_name", "");
+                if (jobs_active() || catalog_installing.load() || batch_updating) {
+                    push_state_i18n("status_wait_download", {}, "Wait for the current mod download/update to finish.", "warn");
+                    return;
+                }
+                gtmf::LoadoutSpec spec;
+                try {
+                    spec = gtmf::ModManager::parse_loadout_code(raw);
+                } catch (const std::exception& ex) {
+                    push_state(ex.what(), "error");
+                    return;
+                }
+                run("job_applying_loadout", {}, [this, spec = std::move(spec), install_missing, preset_name](gtmf::ModManager& m) mutable -> JobDone {
+                    auto diff = m.analyze_loadout(spec);
+                    if (install_missing && !diff.missing_installable.empty()) {
+                        std::vector<gtmf::updater::CatalogModEntry> catalog_snap;
+                        {
+                            std::lock_guard<std::mutex> lk(catalog_mtx);
+                            catalog_snap = catalog_entries;
+                        }
+                        std::vector<gtmf::updater::PendingModUpdate> q;
+                        for (const auto& e : diff.missing_installable) {
+                            gtmf::updater::CatalogModEntry cat;
+                            cat.id = e.id;
+                            cat.name = e.name;
+                            cat.repo = e.source_repo;
+                            cat.kind = e.kind;
+                            for (const auto& ce : catalog_snap) {
+                                if (_stricmp(ce.repo.c_str(), e.source_repo.c_str()) == 0) {
+                                    cat = ce;
+                                    break;
+                                }
+                            }
+                            q.push_back({e.id, e.name, std::move(cat)});
+                        }
+                        return [this, q = std::move(q), spec = std::move(spec), preset_name]() mutable {
+                            pending_loadout.active = true;
+                            pending_loadout.spec = std::move(spec);
+                            pending_loadout.preset_name = std::move(preset_name);
+                            batch_queue = std::move(q);
+                            batch_updating = true;
+                            batch_index = 0;
+                            batch_succeeded = 0;
+                            batch_failed_names.clear();
+                            batch_last_error.clear();
+                            start_next_batch_update();
+                        };
+                    }
+                    m.apply_loadout_order(diff.matched_ids, preset_name);
+                    size_t applied_n = diff.matched_ids.size();
+                    size_t manual_n = diff.missing_manual.size() + diff.missing_installable.size();
+                    return [this, applied_n, manual_n]() {
+                        if (manual_n == 0) {
+                            push_state_i18n("status_loadout_applied", {{"n", applied_n}},
+                                "Applied Co-op loadout (" + std::to_string(applied_n) + " mod(s) enabled in exact order).", "ok");
+                        } else {
+                            push_state_i18n("status_loadout_partial", {{"n", applied_n}, {"missing", manual_n}},
+                                "Applied " + std::to_string(applied_n) + " mod(s); " + std::to_string(manual_n) + " mod(s) still missing.", "warn");
+                        }
+                    };
+                });
+                return;
+            }
             if (cmd == "toggle") {
                 std::string id = req.at("id").get<std::string>();
                 bool on = false;

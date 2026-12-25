@@ -27,7 +27,7 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
 ## What It Supports
 
 - **1-Click GitHub Mod Installer & Updater (`Get mods`)**
-  - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2`, `gtmf-gore-mod` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
+  - Browse curated mods (`gtmf-coop`, `gtmf-trench-dig`, `gtmf-tiger2`, `gtmf-gore-mod`, `gtmf-tactical-qol`, `gtmf-battlefield-fx` via `catalog.json`) or paste any GitHub `owner/repo` to install straight from GitHub Releases.
   - Updates existing mods in place while keeping your exact load order and preserving your edited `.ini` configs.
   - Shows live download progress, with **Cancel** at any time.
 - **Engine Addon Mods (`data/addons/<id>/` + `data/paths.cfgpack`)**
@@ -48,9 +48,11 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
 - **Safe manual updates** — importing a newer copy of a mod you already have asks whether to **replace** it (keeps load order and `.ini` settings) or install it separately.
 - **Co-op disclaimer** — mods from outside our catalog have not been tested in co-op and may cause desyncs. The Mod Manager says so in their details, and in a notice while the co-op mod is on. Both players need the same mods in the same load order.
 - **Mod details** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or to open its folder, edit its settings files, or remove it.
-- **Presets & 1-Click Restore Vanilla**
+- **Presets, Co-op Loadout Sharing & Search**
   - Dark and light appearance, chosen in **Settings**.
+  - Search and filter your mod list by name or type (`All`, `Enabled`, `Addons`, `Plugins & DLLs`).
   - Save named mod presets (e.g. `Co-op Night`, `WW2 Overhaul`) and switch in one click. The toolbar shows the active preset; delete presets with **✕** in the menu.
+  - **Shareable Co-op Loadouts (`GTMF-LOADOUT-v1:...`)** — copy your exact enabled mod list & load order to the clipboard in one click, and let your co-op partner paste it to auto-install missing GitHub mods and match your load order.
   - Choose **⋯ → Turn off all mods (vanilla)** anytime to cleanly disable all mods and restore your pristine `data/paths.cfgpack`.
 - **Settings & Custom Mod Storage**
   - Click **Settings** to inspect disk usage, open folders, or safely move your Mod Storage / Staging folder across drives (`C:` -> `D:`/`E:`) with verified copy-and-verify migration.
