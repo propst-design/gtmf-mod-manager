@@ -137,6 +137,8 @@ struct TempWorkspace {
 } // namespace
 
 int main() {
+    std::cout << std::unitbuf;
+    try {
     std::cout << "=== GTMF Mod Manager Native C++17 Test Suite ===\n";
 
     // Test 1: AZCF round-trip on live game files (when present) + synthetic AZCF
@@ -252,7 +254,11 @@ int main() {
         write_text(gd / "gtmf_trench.ini", "[trench]\nstage1_sec=25\n");
         write_text(gd / "starter_x64.exe", "EXE");
 
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
         auto det = mm.scan_unmanaged_mods();
         CHECK(det.size() == 3);
         mm.adopt_all_detected();
@@ -397,7 +403,11 @@ int main() {
         write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
         write_text(gd / "starter_x64.exe", "EXE");
 
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
 
         // Simulate exact propst-design/gtmf-tiger2 v0.1.1 release zip (includes install_tiger2.exe + .bat + README!)
         fs::path t2_zip = ws.root / "gtmf-tiger2-v0.1.1.zip";
@@ -523,7 +533,11 @@ int main() {
             {"ammo",      "config", "loc_def", make_ammo(false, true)},
         });
 
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
         auto r1 = mm.import_mod(m1_dir, true);
         auto r2 = mm.import_mod(m2_dir, true);
 
@@ -707,7 +721,11 @@ int main() {
         write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
         write_text(gd / "starter_x64.exe", "EXE");
 
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
 
         // 1. Enabled DLL mod (has custom .ini edit)
         fs::path coop_v1 = ws.root / "coop_v1.zip";
@@ -1026,7 +1044,11 @@ int main() {
         fs::path st = ws.root / "store";
         write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
         write_text(gd / "starter_x64.exe", "EXE");
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
 
         fs::path hook1 = ws.root / "cool_hook_v1.0.zip";
         write_zip(hook1, {{"cool.dll", {'V', '1'}}, {"cool.ini", {'d', 'e', 'f'}}, {"old_only.dll", {'O'}}});
@@ -1332,7 +1354,11 @@ int main() {
         write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
         write_text(gd / "starter_x64.exe", "EXE");
 
-        ModManager mm(gd, st, []() { return std::vector<std::string>{}; });
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
 
         // Host installs 2 addons + 1 plugin in order A, B, P
         fs::path az = ws.root / "addon_a.zip";
@@ -1377,7 +1403,11 @@ int main() {
         fs::path st2 = ws2.root / "store";
         write_bytes(gd2 / "data/paths.cfgpack", make_synthetic_paths());
         write_text(gd2 / "starter_x64.exe", "EXE");
-        ModManager mm2(gd2, st2, []() { return std::vector<std::string>{}; });
+        ModManager mm2(
+            gd2, st2,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
         auto rb2 = mm2.install_or_update_from_github(bz, "custom_b_id", "propst-design/addon-b", "v1.1.0", "Addon B", "Auth", false);
 
         auto diff = mm2.analyze_loadout(spec);
@@ -1399,4 +1429,8 @@ int main() {
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";
     return 0;
+    } catch (const std::exception& ex) {
+        std::cerr << "UNCAUGHT EXCEPTION: " << ex.what() << "\n";
+        return 1;
+    }
 }
