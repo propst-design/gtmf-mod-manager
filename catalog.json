@@ -15,7 +15,7 @@
       "name": "GTMF Live Trench Digging & Combat Engineering",
       "kind": "dll",
       "author": "propst-design",
-      "description": "[Early WIP] Mid-battle 2-stage infantry trench digging (with Stage-2 resume), AT/field gun emplacements, and armored vehicle hull-down scrapes (Alt+D, Alt+Shift+D cancel all) for Single-Player & Co-op."
+      "description": "[Early WIP] Mid-battle 2-stage infantry trench digging (with Stage-2 resume), AT/field gun emplacements, and armored vehicle hull-down scrapes with 3D entrenchment footprints (Alt+D, Alt+Shift+D cancel all) for Single-Player & Co-op."
     },
     {
       "id": "tiger2",
@@ -39,7 +39,7 @@
       "name": "GTMF Tactical QoL Overlay",
       "kind": "plugin",
       "author": "propst-design",
-      "description": "[Early WIP] Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down & Armor Aspect Helper (Alt+R/G), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, fog-of-war-gated Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles (Dienstglas 6x30, B6x30, TZF 9b/12, TMFD-7). Works in SP & Co-op."
+      "description": "[Early WIP] Cover & Entrenchment Inspector (Alt+C), Live Rangefinder/Terrain LOS/Hull-Down, Armor Aspect & LOS Elevation Profile (Alt+R/G, customizable range rings + presets), Camera Bookmarks (Ctrl+Alt+1..4), Diegetic Commander View, Battle Event Feed, HQ Command-Link Visualizer, and 4 WW2 optical reticles. Works in SP & Co-op."
     },
     {
       "id": "battlefield_fx",
