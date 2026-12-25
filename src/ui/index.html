@@ -359,6 +359,52 @@
   .mod-filter-bar input:focus { border-color: var(--off); }
   .mod-filter-bar select { height: 30px; font-size: 13px; }
   .mod-filter-hint { margin-left: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+
+  /* Visual INI Settings Editor */
+  .ini-modal-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .ini-modal-head h3 { margin: 0; }
+  .ini-file-pill {
+    font-family: Consolas, monospace; font-size: 12.5px; padding: 2px 8px; border-radius: 5px;
+    background: var(--fill); color: var(--muted); border: 1px solid var(--line);
+  }
+  .ini-search-row { margin-bottom: 10px; }
+  .ini-search-row input { width: 100%; margin-bottom: 0; }
+  .ini-section { margin-bottom: 14px; }
+  .ini-section:last-child { margin-bottom: 4px; }
+  .ini-section-title {
+    font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--muted); padding: 6px 0 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px;
+  }
+  .ini-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 8px 6px; border-radius: 6px;
+  }
+  .ini-row + .ini-row { border-top: 1px solid var(--line); }
+  .ini-row.dirty { background: var(--fill); }
+  .ini-info { flex: 1; min-width: 0; }
+  .ini-title-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .ini-label { font-size: 14px; font-weight: 600; color: var(--text); }
+  .ini-key-tag { font-family: Consolas, monospace; font-size: 11.5px; color: var(--muted); }
+  .ini-comment { font-size: 12.5px; color: var(--muted); margin-top: 2px; line-height: 1.38; }
+  .ini-control { flex-shrink: 0; display: flex; align-items: center; }
+  .ini-control input[type="number"], .ini-control input[type="text"] {
+    width: 148px; height: 32px; margin-bottom: 0; padding: 0 9px; font-size: 13.5px;
+    font-family: Consolas, monospace;
+  }
+  .ini-control input[type="number"] { width: 108px; text-align: right; }
+  .ini-switch {
+    position: relative; width: 42px; height: 24px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--fill); cursor: pointer; padding: 0; transition: background 0.14s, border-color 0.14s;
+  }
+  .ini-switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--muted); transition: transform 0.14s, background 0.14s;
+  }
+  .ini-switch[aria-checked="true"] { background: var(--key); border-color: var(--key); }
+  .ini-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--knob); }
+  .ini-empty { padding: 20px 6px; text-align: center; color: var(--muted); font-size: 13.5px; }
+  .modal-actions.split { justify-content: space-between; }
+  .modal-actions-right { display: flex; align-items: center; gap: 8px; }
 </style>
 </head>
 <body>
@@ -744,6 +790,29 @@
       <button class="btn" id="btnLoadoutApplyInstalled" disabled data-i18n="loadout_apply_installed">Apply Installed</button>
       <button class="btn primary" id="btnLoadoutInstallApply" disabled data-i18n="loadout_install_apply">Install Missing &amp; Apply</button>
     </div>
+  </div>
+</div>
+
+<!-- Visual INI Settings Editor Modal -->
+<div class="modal-backdrop" id="iniEditorBackdrop">
+  <div class="modal wide" id="iniEditorModal">
+    <div class="ini-modal-head">
+      <h3 id="iniEditorTitle">Mod Settings</h3>
+      <span class="ini-file-pill" id="iniEditorFile"></span>
+    </div>
+    <p style="margin-bottom:10px" data-i18n="ini_modal_intro">Edit settings visually without touching raw config syntax. All comments and formatting in the file are preserved.</p>
+    <div class="ini-search-row" id="iniSearchRow" style="display:none">
+      <input type="search" id="iniSearchInput" data-i18n-placeholder="ini_search_placeholder" placeholder="Filter settings...">
+    </div>
+    <div class="modal-scroll" id="iniEditorBody"></div>
+    <div class="modal-actions split">
+      <button class="btn" id="btnIniNotepad" data-i18n="ini_open_notepad">Open in Notepad</button>
+      <div class="modal-actions-right">
+        <button class="btn" id="btnIniClose" data-i18n="modal_cancel">Cancel</button>
+        <button class="btn primary" id="btnIniSave" disabled data-i18n="ini_save_btn">Save Changes</button>
+      </div>
+    </div>
+    <div class="modal-resize-handle" data-resize-target="iniEditorModal" title="Drag to resize (double-click to reset)"></div>
   </div>
 </div>
 
@@ -1659,9 +1728,16 @@ function renderDetails(d) {
   if (!m.in_catalog) html += section(t("details_coop"), `<p>${escapeHtml(t("details_coop_untested"))}</p>`);
   const configs = d.files.filter((f) => f.config);
   if (configs.length > 0) {
-    html += section(t("details_settings"), configs.map((f) => `
-      <div class="details-row"><span>${escapeHtml(f.path)}</span>
-      <button class="btn sm" data-edit="${escapeHtml(f.path)}">${escapeHtml(t("details_edit"))}</button></div>`).join(""));
+    html += section(t("details_settings"), configs.map((f) => {
+      const isIni = /\.(ini|cfg)$/i.test(f.path);
+      const btns = isIni
+        ? `<span style="display:flex;gap:6px;flex-shrink:0">` +
+            `<button class="btn sm primary" data-edit-ini="${escapeHtml(f.path)}">${escapeHtml(t("details_configure"))}</button>` +
+            `<button class="btn sm" data-edit="${escapeHtml(f.path)}" title="${escapeHtml(t("details_notepad_title"))}">${escapeHtml(t("details_notepad"))}</button>` +
+          `</span>`
+        : `<button class="btn sm" data-edit="${escapeHtml(f.path)}">${escapeHtml(t("details_edit"))}</button>`;
+      return `<div class="details-row"><span>${escapeHtml(f.path)}</span>${btns}</div>`;
+    }).join(""));
   }
   if (d.notes && d.notes.trim()) html += section(t("details_notes", { tag: d.notes_tag }), notesHtml(d.notes));
   const hidden = d.file_count - d.files.length;
@@ -1672,9 +1748,182 @@ function renderDetails(d) {
   body.scrollTop = 0;
 }
 document.getElementById("detailsBody").addEventListener("click", (e) => {
+  const editIni = e.target.closest("[data-edit-ini]");
+  if (editIni) {
+    post({ cmd: "read_ini_config", id: detailsId, file: editIni.dataset.editIni });
+    return;
+  }
   const edit = e.target.closest("[data-edit]");
   if (edit) post({ cmd: "edit_config", id: detailsId, file: edit.dataset.edit });
 });
+
+// Visual INI Settings Editor state & logic
+let iniState = null;
+function humanizeIniKey(key) {
+  const acronyms = { ip: "IP", ui: "UI", los: "LOS", hq: "HQ", qol: "QoL", id: "ID", tcp: "TCP", wan: "WAN", lan: "LAN", pc: "PC", cmd: "Cmd", sec: "Sec" };
+  let s = String(key || "");
+  let unit = "";
+  if (s.endsWith("_m")) { unit = " (m)"; s = s.slice(0, -2); }
+  else if (s.endsWith("_sec")) { unit = " (sec)"; s = s.slice(0, -4); }
+  else if (s.endsWith("_ms")) { unit = " (ms)"; s = s.slice(0, -3); }
+  else if (s.endsWith("_px")) { unit = " (px)"; s = s.slice(0, -3); }
+  const words = s.split(/[_\s]+/).filter(Boolean).map((w) => {
+    const low = w.toLowerCase();
+    if (acronyms[low]) return acronyms[low];
+    return low.charAt(0).toUpperCase() + low.slice(1);
+  });
+  return (words.join(" ") || key) + unit;
+}
+
+function iniFieldKey(section, key) {
+  return JSON.stringify([String(section || ""), String(key || "")]);
+}
+
+function updateIniSaveButton() {
+  const btn = document.getElementById("btnIniSave");
+  if (!iniState) {
+    btn.disabled = true;
+    btn.textContent = t("ini_save_btn");
+    return;
+  }
+  let dirty = 0;
+  for (const [k, v] of iniState.curMap.entries()) {
+    if (iniState.origMap.get(k) !== v) dirty++;
+  }
+  btn.disabled = dirty === 0;
+  btn.textContent = dirty > 0 ? t("ini_save_count", { n: dirty }) : t("ini_save_btn");
+}
+
+function renderIniSections() {
+  const body = document.getElementById("iniEditorBody");
+  if (!iniState) { body.innerHTML = ""; return; }
+  const q = (document.getElementById("iniSearchInput").value || "").trim().toLowerCase();
+  let html = "";
+  for (const sec of iniState.sections) {
+    const secName = sec.name || "";
+    const matched = sec.fields.filter((f) => {
+      if (!q) return true;
+      return f.key.toLowerCase().includes(q) ||
+        humanizeIniKey(f.key).toLowerCase().includes(q) ||
+        (f.comment && f.comment.toLowerCase().includes(q)) ||
+        secName.toLowerCase().includes(q);
+    });
+    if (matched.length === 0) continue;
+    html += `<div class="ini-section">`;
+    if (secName) {
+      html += `<div class="ini-section-title">${escapeHtml(humanizeIniKey(secName))}</div>`;
+    }
+    for (const f of matched) {
+      const fk = iniFieldKey(f.section, f.key);
+      const curVal = iniState.curMap.has(fk) ? iniState.curMap.get(fk) : f.value;
+      const isDirty = iniState.origMap.get(fk) !== curVal;
+      const attrs = `data-ini-sec="${escapeHtml(f.section)}" data-ini-key="${escapeHtml(f.key)}"`;
+      let ctrl = "";
+      if (f.control_type === "bool") {
+        const checked = curVal === "1" ? "true" : "false";
+        ctrl = `<button type="button" class="ini-switch" role="switch" aria-checked="${checked}" ${attrs}></button>`;
+      } else if (f.control_type === "number") {
+        ctrl = `<input type="number" step="any" value="${escapeHtml(curVal)}" ${attrs}>`;
+      } else {
+        ctrl = `<input type="text" value="${escapeHtml(curVal)}" ${attrs}>`;
+      }
+      html += `<div class="ini-row${isDirty ? " dirty" : ""}">` +
+        `<div class="ini-info">` +
+          `<div class="ini-title-line"><span class="ini-label">${escapeHtml(humanizeIniKey(f.key))}</span><span class="ini-key-tag">${escapeHtml(f.key)}</span></div>` +
+          (f.comment ? `<div class="ini-comment">${escapeHtml(f.comment)}</div>` : "") +
+        `</div>` +
+        `<div class="ini-control">${ctrl}</div>` +
+      `</div>`;
+    }
+    html += `</div>`;
+  }
+  if (!html) {
+    html = `<div class="ini-empty">${escapeHtml(t("ini_empty"))}</div>`;
+  }
+  body.innerHTML = html;
+  updateIniSaveButton();
+}
+
+function openIniEditor(data) {
+  const origMap = new Map();
+  const curMap = new Map();
+  let totalFields = 0;
+  for (const sec of (data.sections || [])) {
+    for (const f of (sec.fields || [])) {
+      const fk = iniFieldKey(f.section, f.key);
+      origMap.set(fk, f.value);
+      curMap.set(fk, f.value);
+      totalFields++;
+    }
+  }
+  iniState = {
+    id: data.id,
+    mod_name: data.mod_name || data.id,
+    file: data.file,
+    sections: data.sections || [],
+    origMap,
+    curMap,
+  };
+  document.getElementById("iniEditorTitle").textContent = iniState.mod_name;
+  document.getElementById("iniEditorFile").textContent = iniState.file;
+  const searchRow = document.getElementById("iniSearchRow");
+  const searchInput = document.getElementById("iniSearchInput");
+  searchInput.value = "";
+  searchRow.style.display = totalFields >= 8 ? "" : "none";
+  renderIniSections();
+  document.getElementById("iniEditorBody").scrollTop = 0;
+  document.getElementById("iniEditorBackdrop").classList.add("active");
+}
+
+function closeIniEditor() {
+  document.getElementById("iniEditorBackdrop").classList.remove("active");
+  iniState = null;
+}
+
+document.getElementById("iniSearchInput").addEventListener("input", renderIniSections);
+document.getElementById("iniEditorBody").addEventListener("click", (e) => {
+  const sw = e.target.closest(".ini-switch[data-ini-key]");
+  if (!sw || !iniState) return;
+  const fk = iniFieldKey(sw.dataset.iniSec, sw.dataset.iniKey);
+  const next = iniState.curMap.get(fk) === "1" ? "0" : "1";
+  iniState.curMap.set(fk, next);
+  sw.setAttribute("aria-checked", next === "1" ? "true" : "false");
+  const row = sw.closest(".ini-row");
+  if (row) row.classList.toggle("dirty", iniState.origMap.get(fk) !== next);
+  updateIniSaveButton();
+});
+document.getElementById("iniEditorBody").addEventListener("input", (e) => {
+  const inp = e.target.closest("input[data-ini-key]");
+  if (!inp || !iniState) return;
+  const fk = iniFieldKey(inp.dataset.iniSec, inp.dataset.iniKey);
+  iniState.curMap.set(fk, inp.value);
+  const row = inp.closest(".ini-row");
+  if (row) row.classList.toggle("dirty", iniState.origMap.get(fk) !== inp.value);
+  updateIniSaveButton();
+});
+document.getElementById("btnIniNotepad").onclick = () => {
+  if (!iniState) return;
+  post({ cmd: "edit_config", id: iniState.id, file: iniState.file });
+};
+document.getElementById("btnIniClose").onclick = closeIniEditor;
+document.getElementById("iniEditorBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "iniEditorBackdrop") closeIniEditor();
+});
+document.getElementById("btnIniSave").onclick = () => {
+  if (!iniState) return;
+  const updates = [];
+  for (const sec of iniState.sections) {
+    for (const f of sec.fields) {
+      const fk = iniFieldKey(f.section, f.key);
+      const val = iniState.curMap.get(fk);
+      if (val !== iniState.origMap.get(fk)) {
+        updates.push({ section: f.section, key: f.key, value: val });
+      }
+    }
+  }
+  if (updates.length === 0) return;
+  post({ cmd: "save_ini_config", id: iniState.id, file: iniState.file, updates });
+};
 document.getElementById("btnDetailsRemove").onclick = () => {
   const m = state.mods.find((x) => x.id === detailsId);
   closeDetails();
@@ -2110,6 +2359,8 @@ window.addEventListener("keydown", (e) => {
   }
   if (document.getElementById("modalBackdrop").classList.contains("active")) {
     closeModal();
+  } else if (document.getElementById("iniEditorBackdrop").classList.contains("active")) {
+    closeIniEditor();
   } else if (detailsId) {
     closeDetails();
   } else if (document.getElementById("loadoutBackdrop").classList.contains("active")) {
@@ -2170,6 +2421,10 @@ if (window.chrome && window.chrome.webview) {
       showNextDuplicate();
     } else if (msg.type === "loadout_preview" && msg.data) {
       renderLoadoutPreview(msg.data);
+    } else if (msg.type === "ini_config" && msg.data) {
+      openIniEditor(msg.data);
+    } else if (msg.type === "ini_saved") {
+      closeIniEditor();
     } else if (msg.type === "crash_preview" && msg.data) {
       renderCrashPreview(msg.data);
     } else if (msg.type === "crash_upload_result" && msg.data) {

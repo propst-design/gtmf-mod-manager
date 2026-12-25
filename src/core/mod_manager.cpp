@@ -2416,6 +2416,33 @@ fs::path ModManager::config_file_path(const std::string& mod_id, const std::stri
     throw ModManagerError("Settings file not found: " + rel);
 }
 
+void ModManager::save_config_file_updates(
+    const std::string& mod_id,
+    const std::string& rel,
+    const std::vector<ini::IniUpdate>& updates
+) {
+    require_game_closed();
+    std::string ext = to_lower(fs::u8path(rel).extension().u8string());
+    if (ext != ".ini" && ext != ".cfg") {
+        throw ModManagerError("Visual config editor only supports .ini and .cfg files.");
+    }
+    fs::path active = config_file_path(mod_id, rel);
+    std::vector<uint8_t> raw = read_file_bytes(active);
+    std::string original(raw.begin(), raw.end());
+    std::string updated = ini::update_ini_content(original, updates);
+    std::vector<uint8_t> out_bytes(updated.begin(), updated.end());
+    atomic_write_bytes(active, out_bytes);
+
+    const ModRecord& mod = get_mod(mod_id);
+    std::error_code ec;
+    if (mod.enabled) {
+        fs::path staged = mod_stage_dir(mod.id) / "root" / fs::u8path(rel);
+        if (fs::is_regular_file(staged, ec) && staged != active) {
+            atomic_write_bytes(staged, out_bytes);
+        }
+    }
+}
+
 uint64_t ModManager::store_size_bytes() const {
     uint64_t total = 0;
     std::error_code ec;

@@ -56,6 +56,7 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    src\core\steam_detect.cpp ^
    src\core\updater.cpp ^
    src\core\crash_reporter.cpp ^
+   src\core\ini_config.cpp ^
    src\core\mod_manager.cpp ^
    src\ui\main.cpp ^
    build\miniz.obj ^
@@ -81,6 +82,7 @@ cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMIN
    build\steam_detect.obj ^
    build\updater.obj ^
    build\crash_reporter.obj ^
+   build\ini_config.obj ^
    build\mod_manager.obj ^
    build\miniz.obj ^
    /link /SUBSYSTEM:CONSOLE advapi32.lib shell32.lib ole32.lib winhttp.lib bcrypt.lib

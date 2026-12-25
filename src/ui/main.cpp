@@ -11,6 +11,7 @@
 
 #include "../core/crash_reporter.h"
 #include "../core/i18n_detect.h"
+#include "../core/ini_config.h"
 #include "../core/mod_manager.h"
 #include "../core/process_guard.h"
 #include "../core/steam_detect.h"
@@ -1856,6 +1857,66 @@ struct AppHost {
                     };
                 };
                 enqueue_job(std::move(job));
+            } else if (cmd == "read_ini_config") {
+                std::string id = req.at("id").get<std::string>();
+                std::string file = req.at("file").get<std::string>();
+                Job job;
+                job.refresh = false;
+                job.work = [this, id, file](gtmf::ModManager& m) -> JobDone {
+                    std::string mod_name = m.get_mod(id).name;
+                    fs::path p = m.config_file_path(id, file);
+                    std::ifstream f(p, std::ios::binary);
+                    if (!f) throw gtmf::ModManagerError("Could not read settings file: " + file);
+                    std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                    gtmf::ini::IniDocument doc = gtmf::ini::parse_ini(content);
+                    json sections = json::array();
+                    for (const auto& sec : doc.sections) {
+                        json fields = json::array();
+                        for (const auto& fld : sec.fields) {
+                            fields.push_back({
+                                {"section", fld.section},
+                                {"key", fld.key},
+                                {"value", fld.value},
+                                {"comment", fld.comment},
+                                {"control_type", fld.control_type}
+                            });
+                        }
+                        sections.push_back({
+                            {"name", sec.name},
+                            {"fields", std::move(fields)}
+                        });
+                    }
+                    json payload = {
+                        {"id", id},
+                        {"mod_name", mod_name},
+                        {"file", file},
+                        {"sections", std::move(sections)}
+                    };
+                    return [this, payload = std::move(payload)]() {
+                        post_json({{"type", "ini_config"}, {"data", payload}});
+                    };
+                };
+                enqueue_job(std::move(job));
+            } else if (cmd == "save_ini_config") {
+                std::string id = req.at("id").get<std::string>();
+                std::string file = req.at("file").get<std::string>();
+                std::vector<gtmf::ini::IniUpdate> updates;
+                if (req.contains("updates") && req["updates"].is_array()) {
+                    for (const auto& u : req["updates"]) {
+                        updates.push_back({
+                            u.value("section", ""),
+                            u.at("key").get<std::string>(),
+                            u.value("value", "")
+                        });
+                    }
+                }
+                run("job_saving", {{"name", file}}, [this, id, file, updates = std::move(updates)](gtmf::ModManager& m) -> JobDone {
+                    m.save_config_file_updates(id, file, updates);
+                    return [this, id, file]() {
+                        post_json({{"type", "ini_saved"}, {"data", {{"id", id}, {"file", file}}}});
+                        push_state_i18n("status_ini_saved", {{"file", file}}, "Saved settings to '" + file + "'.", "ok");
+                    };
+                });
             } else if (cmd == "adopt_all") {
                 run("job_importing", {}, [this](gtmf::ModManager& m) -> JobDone {
                     size_t n = m.adopt_all_detected().size();

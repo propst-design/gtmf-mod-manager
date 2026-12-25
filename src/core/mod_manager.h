@@ -1,4 +1,5 @@
 #pragma once
+#include "ini_config.h"
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
@@ -212,6 +213,11 @@ public:
     std::vector<ModFileInfo> list_mod_files(const std::string& mod_id) const;
     std::filesystem::path mod_browse_dir(const std::string& mod_id) const;
     std::filesystem::path config_file_path(const std::string& mod_id, const std::string& rel) const;
+    void save_config_file_updates(
+        const std::string& mod_id,
+        const std::string& rel,
+        const std::vector<ini::IniUpdate>& updates
+    );
 
     // Storage & migration helpers
     uint64_t store_size_bytes() const;

@@ -3,6 +3,7 @@
 #include "../src/core/azp3.h"
 #include "../src/core/crash_reporter.h"
 #include "../src/core/i18n_detect.h"
+#include "../src/core/ini_config.h"
 #include "../src/core/mod_manager.h"
 #include "../src/core/steam_detect.h"
 #include "../src/core/updater.h"
@@ -1425,6 +1426,82 @@ int main() {
         CHECK(mm2.presets().size() == 1 && mm2.presets()[0].name == "Synced Co-op");
 
         std::cout << "  [PASS] Shareable Co-op Loadout export, parse, analyze, and ordered apply\n";
+    }
+
+    // Test 16: Comment-preserving INI parser, writer, and ModManager config updates
+    {
+        const std::string sample_ini =
+            "[general]\r\n"
+            "; Master enable switch (1 = active, 0 = disabled)\r\n"
+            "enabled=1\r\n"
+            "; Saved x position\r\n"
+            "toolbar_x=-1\r\n"
+            "\r\n"
+            "[coop]\r\n"
+            "; Host IP address\r\n"
+            "host_ip=127.0.0.1\r\n"
+            "player_name=\r\n"
+            "[rangefinder]\r\n"
+            "vehicle_hull_m=1.2\r\n";
+
+        auto doc = ini::parse_ini(sample_ini);
+        CHECK(doc.sections.size() == 3);
+        CHECK(doc.sections[0].name == "general" && doc.sections[0].fields.size() == 2);
+        CHECK(doc.sections[0].fields[0].control_type == "bool");
+        CHECK(doc.sections[0].fields[0].comment.find("Master enable switch") != std::string::npos);
+        CHECK(doc.sections[0].fields[1].control_type == "number" && doc.sections[0].fields[1].value == "-1");
+        CHECK(doc.sections[1].fields[0].control_type == "text" && doc.sections[1].fields[0].value == "127.0.0.1");
+        CHECK(doc.sections[1].fields[1].control_type == "text" && doc.sections[1].fields[1].value.empty());
+        CHECK(doc.sections[2].fields[0].control_type == "number" && doc.sections[2].fields[0].value == "1.2");
+
+        std::string updated = ini::update_ini_content(sample_ini, {
+            {"general", "enabled", "0"},
+            {"coop", "host_ip", "10.0.0.5"},
+            {"rangefinder", "vehicle_hull_m", "1.45"}
+        });
+        CHECK(updated.find("\r\n") != std::string::npos);
+        CHECK(updated.find("; Master enable switch (1 = active, 0 = disabled)") != std::string::npos);
+        CHECK(updated.find("enabled=0\r\n") != std::string::npos);
+        CHECK(updated.find("host_ip=10.0.0.5\r\n") != std::string::npos);
+        CHECK(updated.find("vehicle_hull_m=1.45\r\n") != std::string::npos);
+
+        TempWorkspace ws;
+        fs::path gd = ws.root / "game";
+        fs::path st = ws.root / "store";
+        write_bytes(gd / "data/paths.cfgpack", make_synthetic_paths());
+        write_text(gd / "starter_x64.exe", "EXE");
+
+        ModManager mm(
+            gd, st,
+            []() { return std::vector<std::string>{}; },
+            []() { return std::vector<uint8_t>{'L'}; }
+        );
+        fs::path pz = ws.root / "sample_plug.zip";
+        write_zip(pz, {
+            {"gtmf_mod.json", {'{','"','i','d','"',':','"','s','a','m','p','l','e','"',',','"','k','i','n','d','"',':','"','p','l','u','g','i','n','"','}'}},
+            {"sample.dll", {'P'}},
+            {"sample.ini", std::vector<uint8_t>(sample_ini.begin(), sample_ini.end())},
+        });
+        auto rec = mm.import_mod(pz, true);
+        const std::string ini_rel = "gtmf_plugins/sample/sample.ini";
+        mm.save_config_file_updates(rec.id, ini_rel, {{"general", "enabled", "0"}});
+
+        std::string live_txt = read_text(gd / ini_rel);
+        std::string staged_txt = read_text(mm.mod_stage_dir(rec.id) / "root" / ini_rel);
+        CHECK(live_txt.find("enabled=0") != std::string::npos);
+        CHECK(staged_txt.find("enabled=0") != std::string::npos);
+
+        mm.disable_mod(rec.id);
+        mm.save_config_file_updates(rec.id, ini_rel, {{"coop", "host_ip", "192.168.50.2"}});
+        staged_txt = read_text(mm.mod_stage_dir(rec.id) / "root" / ini_rel);
+        CHECK(staged_txt.find("host_ip=192.168.50.2") != std::string::npos);
+
+        bool threw_trav = false;
+        try { mm.save_config_file_updates(rec.id, "../evil.ini", {{"general", "enabled", "0"}}); }
+        catch (const ModManagerError&) { threw_trav = true; }
+        CHECK(threw_trav);
+
+        std::cout << "  [PASS] Comment-preserving INI parser, writer, and ModManager config updates\n";
     }
 
     std::cout << "ALL NATIVE C++ TESTS PASSED!\n";

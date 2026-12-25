@@ -47,7 +47,7 @@ Single ~1 MB executable — **no Python, no .NET, no installer, no fuss**. Just 
   - **Config preservation** — syncs modified `.ini` / `.cfg` / `.json` / `.toml` files back to staging before disabling so your settings survive toggles.
 - **Safe manual updates** — importing a newer copy of a mod you already have asks whether to **replace** it (keeps load order and `.ini` settings) or install it separately.
 - **Co-op disclaimer** — mods from outside our catalog have not been tested in co-op and may cause desyncs. The Mod Manager says so in their details, and in a notice while the co-op mod is on. Both players need the same mods in the same load order.
-- **Mod details** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or to open its folder, edit its settings files, or remove it.
+- **Mod details & Visual INI Settings Editor** — click a mod to see its description, conflicts in plain language, latest release notes, and files, or configure `.ini`/`.cfg` mod settings visually with toggles and descriptions (all comments preserved) without opening Notepad.
 - **Presets, Co-op Loadout Sharing & Search**
   - Dark and light appearance, chosen in **Settings**.
   - Search and filter your mod list by name or type (`All`, `Enabled`, `Addons`, `Plugins & DLLs`).
