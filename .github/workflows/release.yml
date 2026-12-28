@@ -30,6 +30,12 @@ jobs:
         shell: cmd
         run: build.bat
 
+      - name: Test crash report server and safe reader
+        shell: bash
+        run: |
+          (cd crash_worker && npm test)
+          python tests/test_read_crash_report.py
+
       - name: Generate SHA256 checksum
         shell: pwsh
         run: |

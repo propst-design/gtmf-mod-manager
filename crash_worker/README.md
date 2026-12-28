@@ -8,10 +8,30 @@ Receives opt-in, privacy-scrubbed diagnostic `.zip` bundles from **GTMF Mod Mana
 2. In the Cloudflare Dashboard, open **Workers & Pages → `gtmf-crash-reports` → Settings → Variables and Secrets → Add → Secret**.
 3. Name it **`DISCORD_WEBHOOK_URL`** and paste your Discord Webhook URL.
 
+## Deploy
+
+From this folder, once logged in with `npx wrangler login`:
+
+```
+npx wrangler deploy
+```
+
+This also creates the shared spam limits in `wrangler.jsonc`. The webhook secret is kept.
+
+## Safety
+
+Anyone can send a report, so the worker accepts only the exact file names and sizes the app produces, strips links and formatting from text shown in Discord, and limits how often reports arrive. It does not unpack files, so still open reports only with:
+
+```
+python -I scripts/read_crash_report.py REPORT.zip
+```
+
+Tests: `npm test`. When the app adds a file to its reports, update `src/validate.js` and `scripts/read_crash_report.py`, and deploy the worker before releasing the app.
+
 ## Verify
 
 Open `https://gtmf-crash-reports.jacobt666.workers.dev/health` — it should return:
 
 ```json
-{"ok":true,"discord_configured":true}
+{"ok":true,"version":2,"discord_configured":true}
 ```

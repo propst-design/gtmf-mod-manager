@@ -2,5 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "gtmf-crash-reports",
   "main": "src/index.js",
-  "compatibility_date": "2026-01-01"
+  "compatibility_date": "2026-01-01",
+  // Shared spam limits, counted per Cloudflare location. Period may only be 10 or 60 seconds.
+  "ratelimits": [
+    { "name": "SENDER_LIMIT", "namespace_id": "312981", "simple": { "limit": 3, "period": 60 } },
+    { "name": "TOTAL_LIMIT", "namespace_id": "312982", "simple": { "limit": 20, "period": 60 } }
+  ]
 }

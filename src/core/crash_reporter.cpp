@@ -84,13 +84,59 @@ std::string detect_os_version() {
     return "Windows x64";
 }
 
-std::string get_current_windows_username() {
-    char buf[256] = {};
-    DWORD sz = sizeof(buf);
-    if (GetUserNameA(buf, &sz) && sz > 1) {
-        return std::string(buf);
+std::string wide_to_codepage(const std::wstring& w, UINT cp) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(cp, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(len, '\0');
+    WideCharToMultiByte(cp, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+// Account name, profile folder name (often different) and computer name, in both UTF-8 and the
+// system code page, since the game's own logs are not UTF-8. Longest first.
+std::vector<std::string> get_private_names() {
+    std::vector<std::wstring> wide;
+    wchar_t buf[512] = {};
+    DWORD sz = 512;
+    if (GetUserNameW(buf, &sz)) wide.emplace_back(buf);
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buf, 512);
+    if (n > 0 && n < 512) wide.push_back(fs::path(buf).filename().wstring());
+    sz = 512;
+    if (GetComputerNameW(buf, &sz)) wide.emplace_back(buf);
+
+    std::vector<std::string> out;
+    for (const auto& w : wide) {
+        for (UINT cp : {static_cast<UINT>(CP_UTF8), static_cast<UINT>(CP_ACP)}) {
+            std::string s = wide_to_codepage(w, cp);
+            if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s);
+        }
     }
-    return {};
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+    return out;
+}
+
+// Returns valid UTF-8 (bad bytes become U+FFFD) of at most max_bytes, never splitting a character.
+// JSON output throws on anything else, and logs may hold any encoding.
+std::string clean_utf8(const std::string& in, size_t max_bytes) {
+    std::string out;
+    size_t i = 0;
+    while (i < in.size()) {
+        const auto at = [&](size_t k) { return static_cast<unsigned char>(in[k]); };
+        unsigned char c = at(i);
+        size_t len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+        bool ok = len > 0 && i + len <= in.size();
+        for (size_t k = 1; ok && k < len; ++k) ok = (at(i + k) & 0xC0) == 0x80;
+        if (ok && len >= 3) {
+            unsigned char d = at(i + 1);
+            if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F)) ok = false;
+        }
+        std::string piece = ok ? in.substr(i, len) : std::string("\xEF\xBF\xBD");
+        if (out.size() + piece.size() > max_bytes) break;
+        out += piece;
+        i += ok ? len : 1;
+    }
+    return out;
 }
 
 int64_t file_mtime_ticks(const fs::path& p) {
@@ -301,8 +347,10 @@ std::string redact_users_paths(const std::string& in) {
             if (sep_len > 0) {
                 size_t seg_start = sep_pos + sep_len;
                 size_t seg_end = seg_start;
-                while (seg_end < in.size() && in[seg_end] != '\\' && in[seg_end] != '/' &&
-                       in[seg_end] != '"' && in[seg_end] != '\'' && !std::isspace(static_cast<unsigned char>(in[seg_end]))) {
+                // Folder names may hold spaces and apostrophes ("John O'Brien"), so only stop at
+                // characters Windows forbids in names. This can hide extra words; that is the safe side.
+                while (seg_end < in.size() && static_cast<unsigned char>(in[seg_end]) >= 0x20 &&
+                       !std::strchr("\\/:*?\"<>|", in[seg_end])) {
                     ++seg_end;
                 }
                 if (seg_end > seg_start) {
@@ -319,26 +367,68 @@ std::string redact_users_paths(const std::string& in) {
     return out;
 }
 
-std::string redact_username_tokens(const std::string& in, const std::string& uname) {
-    if (uname.size() < 3) return in;
+// Replaces whole-word occurrences of a private name anywhere in the text.
+std::string redact_name(const std::string& in, const std::string& name) {
+    if (name.size() < 3) return in;
+    // Everyday words would blank out normal log text; paths are already covered by redact_users_paths.
+    static const char* const kCommon[] = {"user", "admin", "administrator", "game", "gamer", "player", "host",
+                                          "client", "owner", "guest", "test", "windows", "error", "desktop"};
+    const std::string low = to_lower_ascii(name);
+    for (const char* w : kCommon) if (low == w) return in;
+    auto is_word = [](char ch) { unsigned char c = static_cast<unsigned char>(ch); return c >= 0x80 || std::isalnum(c); };
     std::string out;
     out.reserve(in.size());
     size_t i = 0;
     while (i < in.size()) {
-        if (i + uname.size() <= in.size() && _strnicmp(in.c_str() + i, uname.c_str(), uname.size()) == 0) {
-            bool left_sep = (i > 0) && (in[i - 1] == '\\' || in[i - 1] == '/');
-            size_t end = i + uname.size();
-            bool right_sep = (end == in.size()) || in[end] == '\\' || in[end] == '/' ||
-                             std::isspace(static_cast<unsigned char>(in[end])) || in[end] == '"' || in[end] == '\'';
-            if (left_sep && right_sep) {
-                out.append("<REDACTED>");
-                i = end;
-                continue;
-            }
+        size_t end = i + name.size();
+        if (end <= in.size() && _strnicmp(in.c_str() + i, name.c_str(), name.size()) == 0 &&
+            (i == 0 || !is_word(in[i - 1])) && (end == in.size() || !is_word(in[end]))) {
+            out.append("<REDACTED>");
+            i = end;
+            continue;
         }
         out.push_back(in[i]);
         ++i;
     }
+    return out;
+}
+
+// Blanks the player and profile names that the co-op mod and the game write in fixed places.
+std::string redact_player_names(const std::string& in) {
+    struct Rule { const char* start; const char* end; };
+    static const Rule kRules[] = {
+        {"HELLO from '", "' (role="},
+        {"--name \"", "\""},
+        {" name='", "' delay="},
+        {"peer=", nullptr}, // ends at ", step=" or ")"
+        {"player_name=", ""},
+        {"Found cur profile '", "'"},
+    };
+    std::istringstream iss(in);
+    std::string line, out;
+    out.reserve(in.size());
+    bool first = true;
+    while (std::getline(iss, line)) {
+        if (!first) out.push_back('\n');
+        first = false;
+        for (const auto& r : kRules) {
+            size_t a = line.find(r.start);
+            if (a == std::string::npos) continue;
+            a += std::strlen(r.start);
+            size_t b = std::string::npos;
+            if (!r.end) {
+                b = line.find(", step=", a);
+                if (b == std::string::npos) b = line.rfind(')');
+            } else if (*r.end) {
+                b = line.find(r.end, a);
+            }
+            if (b == std::string::npos || b < a) b = line.size(); // unknown shape: hide the rest
+            if (b == line.size() && b > a && line.back() == '\r') --b;
+            if (b > a) line.replace(a, b - a, "<REDACTED_NAME>");
+        }
+        out += line;
+    }
+    if (!in.empty() && in.back() == '\n') out.push_back('\n');
     return out;
 }
 
@@ -460,10 +550,11 @@ bool pack_entries_to_zip(const std::vector<StagedEntry>& entries, std::vector<ui
 
 std::string scrub_diagnostic_text(const std::string& input, const std::string& extra_username) {
     if (input.empty()) return {};
-    std::string uname = !extra_username.empty() ? extra_username : get_current_windows_username();
     std::string s = redact_user_and_computer_lines(input);
     s = redact_users_paths(s);
-    s = redact_username_tokens(s, uname);
+    s = redact_player_names(s);
+    s = redact_name(s, extra_username);
+    for (const auto& name : get_private_names()) s = redact_name(s, name);
     s = redact_ips_emails_steamids(s);
     return s;
 }
@@ -479,7 +570,7 @@ SessionBaseline capture_session_baseline(const fs::path& game_dir) {
     return b;
 }
 
-DetectedIncident detect_session_incident(const fs::path& game_dir, const SessionBaseline& baseline) {
+static DetectedIncident detect_session_incident_raw(const fs::path& game_dir, const SessionBaseline& baseline) {
     DetectedIncident inc;
     if (game_dir.empty()) return inc;
 
@@ -555,6 +646,12 @@ DetectedIncident detect_session_incident(const fs::path& game_dir, const Session
         }
     }
 
+    return inc;
+}
+
+DetectedIncident detect_session_incident(const fs::path& game_dir, const SessionBaseline& baseline) {
+    DetectedIncident inc = detect_session_incident_raw(game_dir, baseline);
+    inc.headline = clean_utf8(inc.headline, 300); // log text goes straight into the UI's JSON
     return inc;
 }
 
@@ -695,7 +792,7 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
         else if (kind == "crash") out.headline = "Game crash reported";
         else out.headline = "Manual bug report";
     }
-    if (out.headline.size() > 300) out.headline.resize(300);
+    out.headline = clean_utf8(out.headline, 300);
 
     // Optional minidump (prefer fresh / session-matching dump)
     std::error_code ec;
@@ -740,8 +837,7 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
     }
 
     // Build summary.json
-    std::string scrubbed_note = scrub_diagnostic_text(req.user_note);
-    if (scrubbed_note.size() > 1500) scrubbed_note.resize(1500);
+    std::string scrubbed_note = clean_utf8(scrub_diagnostic_text(req.user_note), 1500);
 
     json mods_json = json::array();
     json enabled_mods_compact = json::array();
@@ -780,7 +876,7 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
         {"plugin_loader_active", req.plugin_loader_active},
         {"mods", mods_json},
     };
-    out.summary_json = summary.dump(2);
+    out.summary_json = summary.dump(2, ' ', false, json::error_handler_t::replace);
 
     staged.insert(staged.begin(), {
         "summary.json",
@@ -825,7 +921,7 @@ BuiltReport build_crash_report(const fs::path& game_dir, const ReportRequest& re
             if (e.is_binary_dump) has_dump = true;
         }
         payload["include_minidump"] = has_dump;
-        out.payload_json = payload.dump();
+        out.payload_json = payload.dump(-1, ' ', false, json::error_handler_t::replace);
     };
 
     pack_entries_to_zip(staged, out.zip_bytes);

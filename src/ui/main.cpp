@@ -910,8 +910,14 @@ struct AppHost {
         HWND target = hwnd;
         push_state_i18n("status_crash_sending", {}, "Scrubbing logs & sending report...", "info");
         std::thread([this, target, gd, r, endpoint]() {
-            auto built = gtmf::crash::build_crash_report(gd, r);
-            auto res = gtmf::crash::upload_crash_report(endpoint, built);
+            gtmf::crash::UploadResult res;
+            try { // an exception leaving this thread would close the whole app
+                auto built = gtmf::crash::build_crash_report(gd, r);
+                res = gtmf::crash::upload_crash_report(endpoint, built);
+            } catch (...) {
+                res = {};
+                res.error = "Could not build the crash report.";
+            }
             {
                 std::lock_guard<std::mutex> lk(crash_mtx);
                 pending_upload_result = std::move(res);

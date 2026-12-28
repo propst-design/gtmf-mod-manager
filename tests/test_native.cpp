@@ -10,6 +10,7 @@
 #include "../src/core/version.h"
 #include "../third_party/miniz/miniz.h"
 
+#include "../third_party/json/json.hpp"
 #include <windows.h>
 #include <algorithm>
 #include <cassert>
@@ -864,6 +865,60 @@ int main() {
         CHECK(clean.find("0.0.0.0") != std::string::npos);
         CHECK(clean.find("10.0.26100.10248") != std::string::npos);
         CHECK(clean.find("v1.6.0") != std::string::npos);
+
+        // Names with spaces/apostrophes, bare names, and player names in the co-op and engine logs
+        std::string names = crash::scrub_diagnostic_text(
+            "C:\\Users\\John Smith\\Documents\\a.txt loaded\r\n"
+            "\"C:/Users/Mary O'Brien\" missing\r\n"
+            "C:\\\\Users\\\\Anna Maria Lopez\\\\x.log\r\n"
+            "cwd C:\\Users\\Jane Doe\r\n"
+            "save owner Zelda_99 ok, Zelda_991 kept\r\n"
+            "Peer HELLO from 'Bob K' (role=HOST, ver=5)\r\n"
+            "Lockstep active changed: 0 -> 1 (role=CLIENT, peer=Carl, step=50ms, delay=4)\r\n"
+            "Lockstep active changed: 0 -> 1 (role=CLIENT, peer=Dora)\r\n"
+            "spawned: \"x.exe\" --slot 0 --name \"Erik\" --delay 4\r\n"
+            "player_name=Fred\r\n"
+            "Found cur profile 'Greta' (cloud)!\r\n"
+            "last line\r\n", "Zelda_99");
+        for (const char* leak : {"John", "Smith", "Mary", "Brien", "Anna", "Lopez", "Jane", "Doe", "Bob", "Carl", "Dora", "Erik", "Fred", "Greta"})
+            CHECK(names.find(leak) == std::string::npos);
+        CHECK(names.find("Zelda_99 ") == std::string::npos);
+        for (const char* keep : {"\\Documents\\a.txt loaded\r\n", "Zelda_991 kept", "(role=HOST, ver=5)", ", step=50ms, delay=4)", "--delay 4", "last line\r\n"})
+            CHECK(names.find(keep) != std::string::npos);
+
+        // Non-UTF-8 logs and characters cut at a length limit must not throw or produce bad JSON
+        {
+            TempWorkspace wsu;
+            fs::path gu = wsu.root / "game";
+            write_text(gu / "out/crash_info.txt", "old\n");
+            auto bu = crash::capture_session_baseline(gu);
+            Sleep(25);
+            std::string cp1251 = "crash \xCE\xF8\xE8\xE1\xEA\xE0 at 0x10\n";
+            write_text(gu / "out/crash_info.txt", cp1251);
+            auto iu = crash::detect_session_incident(gu, bu);
+            CHECK(iu.detected && !nlohmann::json(iu.headline).dump().empty());
+            crash::ReportRequest ru;
+            ru.kind = "crash";
+            for (int i = 0; i < 1000; ++i) ru.user_note += "\xD0\x96"; // 2000 bytes
+            ru.user_note.insert(0, "x"); // forces the 1500 limit into the middle of a character
+            ru.mods = {{"m", "bad \xFF name", "dll", "v1", true, 0}};
+            auto bu2 = crash::build_crash_report(gu, ru);
+            auto pj = nlohmann::json::parse(bu2.payload_json);
+            CHECK(pj["user_note"].get<std::string>().size() == 1499);
+            CHECK(pj["headline"].get<std::string>().find("at 0x10") != std::string::npos);
+            // The log itself keeps its original bytes
+            mz_zip_archive zu = {};
+            CHECK(mz_zip_reader_init_mem(&zu, bu2.zip_bytes.data(), bu2.zip_bytes.size(), 0) == MZ_TRUE);
+            size_t lsz = 0;
+            void* lp = mz_zip_reader_extract_file_to_heap(&zu, "game/crash_info.txt", &lsz, 0);
+            CHECK(lp && std::string(static_cast<const char*>(lp), lsz) == cp1251);
+            mz_free(lp);
+            mz_zip_reader_end(&zu);
+            if (const char* dir = std::getenv("GTMF_SAMPLE_REPORT_DIR")) { // sample for the worker/reader tests
+                std::ofstream(fs::path(dir) / "sample.zip", std::ios::binary).write(reinterpret_cast<const char*>(bu2.zip_bytes.data()), bu2.zip_bytes.size());
+                std::ofstream(fs::path(dir) / "sample.json", std::ios::binary) << bu2.payload_json;
+            }
+        }
 
         TempWorkspace ws;
         fs::path gd = ws.root / "game";
