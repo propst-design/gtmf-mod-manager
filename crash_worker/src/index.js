@@ -1,15 +1,12 @@
 import { checkBundle, safeText } from "./validate.js";
+export { ReportLimiter } from "./limit.js";
 
-const VERSION = 2;
+const VERSION = 3;
 const MAX_BUNDLE_BYTES = 7.5 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_PAYLOAD_CHARS = 256 * 1024;
 const REPORT_ID = /^GTMF-\d{8}-[0-9A-F]{6}$/;
 const KINDS = ["crash", "hang", "coop_desync", "bug"];
-const RATE_WINDOW_MS = 10 * 60 * 1000;
-const RATE_MAX_REQUESTS = 5;
-
-const rateBuckets = new Map();
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -23,23 +20,6 @@ async function sha256Hex(text) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function checkRateLimit(key) {
-  const now = Date.now();
-  if (rateBuckets.size > 500) {
-    for (const [k, v] of rateBuckets) {
-      if (now - v.start > RATE_WINDOW_MS) rateBuckets.delete(k);
-    }
-  }
-  const cur = rateBuckets.get(key);
-  if (!cur || now - cur.start > RATE_WINDOW_MS) {
-    rateBuckets.set(key, { start: now, count: 1 });
-    return true;
-  }
-  if (cur.count >= RATE_MAX_REQUESTS) return false;
-  cur.count += 1;
-  return true;
-}
-
 // One IPv6 customer usually controls a whole /64, so count that as a single sender.
 function senderKey(ip) {
   if (!ip.includes(":")) return ip;
@@ -50,9 +30,11 @@ function senderKey(ip) {
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "").toLowerCase()).join(":");
 }
 
-async function underLimit(limiter, key) {
-  if (!limiter) return true; // binding missing (e.g. pasted into the dashboard): the in-memory limit still applies
-  return (await limiter.limit({ key })).success;
+function rateLimited() {
+  return jsonResponse(
+    { ok: false, error: "Rate limit reached — please wait a few minutes before sending another report." },
+    429
+  );
 }
 
 function formatKindLabel(kind, coopRole) {
@@ -108,19 +90,11 @@ async function handle(request, env) {
     return jsonResponse({ ok: false, error: "Unsupported client." }, 403);
   }
 
-  // Rate-limit using a one-way SHA-256 hash of the caller IP (never logged or forwarded).
+  // Senders are only known by a hash keyed with our secret, so it cannot be turned back into an IP.
   const rawIp = request.headers.get("CF-Connecting-IP") || "unknown";
-  const ipHash = await sha256Hex(senderKey(rawIp));
-  if (
-    !checkRateLimit(ipHash) ||
-    !(await underLimit(env.SENDER_LIMIT, ipHash)) ||
-    !(await underLimit(env.TOTAL_LIMIT, "all"))
-  ) {
-    return jsonResponse(
-      { ok: false, error: "Rate limit reached — please wait a few minutes before sending another report." },
-      429
-    );
-  }
+  const sender = await sha256Hex(`${env.DISCORD_WEBHOOK_URL}|${senderKey(rawIp)}`);
+  // Cheap, approximate screen against floods; the exact limit is applied just before posting.
+  if (env.SENDER_LIMIT && !(await env.SENDER_LIMIT.limit({ key: sender })).success) return rateLimited();
 
   // Refuse oversized uploads before reading them. The app always sends a length.
   const length = Number(request.headers.get("Content-Length") || 0);
@@ -212,6 +186,12 @@ async function handle(request, env) {
       },
     ],
   };
+
+  // Counted only now, so junk uploads cannot use up the allowance of real players.
+  const limiter = env.REPORT_LIMITER.get(env.REPORT_LIMITER.idFromName("all"));
+  const verdict = await limiter.fetch("https://limiter/", { method: "POST", body: sender });
+  if (verdict.status === 429) return rateLimited();
+  if (!verdict.ok) throw new Error("limiter unavailable");
 
   const forward = new FormData();
   forward.append("payload_json", JSON.stringify(discordPayload));

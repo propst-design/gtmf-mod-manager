@@ -16,7 +16,7 @@ From this folder, once logged in with `npx wrangler login`:
 npx wrangler deploy
 ```
 
-This also creates the shared spam limits in `wrangler.jsonc`. The webhook secret is kept.
+This also sets up the shared spam limit (5 reports per sender and 40 in total per 10 minutes, see `src/limit.js`). The webhook secret is kept.
 
 ## Safety
 
@@ -33,5 +33,5 @@ Tests: `npm test`. When the app adds a file to its reports, update `src/validate
 Open `https://gtmf-crash-reports.jacobt666.workers.dev/health` — it should return:
 
 ```json
-{"ok":true,"version":2,"discord_configured":true}
+{"ok":true,"version":3,"discord_configured":true}
 ```

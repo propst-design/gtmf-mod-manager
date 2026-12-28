@@ -5,9 +5,11 @@
   "compatibility_date": "2026-01-01",
   // Preview addresses would keep older, less strict versions reachable.
   "preview_urls": false,
-  // Shared spam limits, counted per Cloudflare location. Period may only be 10 or 60 seconds.
+  // Rough flood screen, counted per Cloudflare location. Period may only be 10 or 60 seconds.
   "ratelimits": [
-    { "name": "SENDER_LIMIT", "namespace_id": "312981", "simple": { "limit": 3, "period": 60 } },
-    { "name": "TOTAL_LIMIT", "namespace_id": "312982", "simple": { "limit": 20, "period": 60 } }
-  ]
+    { "name": "SENDER_LIMIT", "namespace_id": "312981", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Exact spam limit (src/limit.js)
+  "durable_objects": { "bindings": [{ "name": "REPORT_LIMITER", "class_name": "ReportLimiter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReportLimiter"] }]
 }

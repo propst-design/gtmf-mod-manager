@@ -2,12 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import worker from "../src/index.js";
+import { ReportLimiter, PER_SENDER, TOTAL, WINDOW_MS } from "../src/limit.js";
 import { ALLOWED_FILES, checkBundle, safeText } from "../src/validate.js";
 
 const here = (p) => new URL(p, import.meta.url);
 const zip = new Uint8Array(readFileSync(here("sample_report.zip"))); // built by the real app code
 const payload = JSON.parse(readFileSync(here("sample_report.json"), "utf8"));
 let ipCounter = 0;
+
+function newLimiter() {
+  const data = new Map();
+  const obj = new ReportLimiter({
+    storage: {
+      get: async (k) => data.get(k), put: async (k, v) => void data.set(k, structuredClone(v)),
+      setAlarm: async () => {}, deleteAll: async () => data.clear(),
+    },
+  });
+  return { obj, data, idFromName: () => "id", get: () => ({ fetch: (u, i) => obj.fetch(new Request(u, i)) }) };
+}
 
 async function post({ bytes = zip, meta = payload, raw, headers = {}, env = {}, ip } = {}) {
   const form = new FormData();
@@ -31,7 +43,7 @@ async function post({ bytes = zip, meta = payload, raw, headers = {}, env = {}, 
           ...headers,
         },
       }),
-      { DISCORD_WEBHOOK_URL: "https://discord.invalid/x", ...env }
+      { DISCORD_WEBHOOK_URL: "https://discord.invalid/x", REPORT_LIMITER: newLimiter(), ...env }
     );
     return { status: res.status, body: await res.json(), sent };
   } finally {
@@ -106,12 +118,27 @@ test("bad metadata gets a clean refusal", async () => {
 test("size and spam limits", async () => {
   assert.equal((await post({ headers: { "Content-Length": "90000000" } })).status, 413);
   assert.equal((await post({ headers: { "Content-Length": "0" } })).status, 411);
-  const codes = [];
-  for (let i = 0; i < 6; i++) codes.push((await post({ ip: `2001:db8:1:2::${i + 1}` })).status); // one IPv6 customer
-  assert.deepEqual(codes, [200, 200, 200, 200, 200, 429]);
   const blocked = { limit: async () => ({ success: false }) };
-  assert.equal((await post({ env: { TOTAL_LIMIT: blocked } })).status, 429);
   assert.equal((await post({ env: { SENDER_LIMIT: blocked } })).status, 429);
+
+  const env = { REPORT_LIMITER: newLimiter() };
+  for (let i = 0; i < 10; i++) await post({ env, raw: "{", ip: "2001:db8:1:2::9" }); // junk does not count
+  const codes = [];
+  for (let i = 0; i < PER_SENDER + 1; i++) codes.push((await post({ env, ip: `2001:db8:1:2::${i + 1}` })).status); // one IPv6 customer
+  assert.deepEqual(codes, [...Array(PER_SENDER).fill(200), 429]);
+  for (let i = PER_SENDER; i < TOTAL; i++) assert.equal((await post({ env })).status, 200);
+  const over = await post({ env });
+  assert.equal(over.status, 429);
+  assert.equal(over.sent.length, 0);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + WINDOW_MS + 1;
+  try {
+    assert.equal((await post({ env })).status, 200);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(env.REPORT_LIMITER.data.get("hits").length, 1); // old senders forgotten
 });
 
 test("the app, worker and reader agree on the file names", () => {
